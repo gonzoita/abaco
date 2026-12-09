@@ -43,6 +43,12 @@ const routes = [
     meta: { requiresAuth: true }
   },
   {
+    path: '/recurring',
+    name: 'recurring',
+    component: () => import('../views/RecurringView.vue'),
+    meta: { requiresAuth: true }
+  },
+  {
     path: '/loans',
     name: 'loans',
     component: () => import('../views/LoansView.vue'),

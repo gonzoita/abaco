@@ -14,6 +14,9 @@
         </button>
       </div>
       <div class="mobile-header-actions" style="display: flex; align-items: center;">
+        <button class="theme-toggle-btn-mobile" @click="togglePrivacyMode" :title="privacyMode ? 'Mostrar montos' : 'Ocultar montos (modo discreto)'" :aria-pressed="privacyMode" style="background:none; border:none; color:var(--text-primary); font-size:18px; cursor:pointer; margin-right:14px;">
+          <i :class="privacyMode ? 'fa-solid fa-eye-slash' : 'fa-solid fa-eye'"></i>
+        </button>
         <button class="theme-toggle-btn-mobile" @click="toggleTheme" title="Cambiar tema" style="background:none; border:none; color:var(--text-primary); font-size:18px; cursor:pointer;">
           <i :class="currentTheme === 'dark' ? 'fa-solid fa-sun' : 'fa-solid fa-moon'"></i>
         </button>
@@ -41,6 +44,12 @@
         </div>
         <i class="fa-solid fa-arrows-rotate" style="font-size:12px; color:var(--text-secondary);"></i>
       </div>
+
+      <!-- Modo discreto: oculta los montos en toda la app (Solo Desktop; en móvil va arriba) -->
+      <button type="button" class="nav-item privacy-toggle" @click="togglePrivacyMode" :aria-pressed="privacyMode">
+        <i :class="privacyMode ? 'fa-solid fa-eye-slash nav-icon' : 'fa-solid fa-eye nav-icon'"></i>
+        <span>{{ privacyMode ? 'Mostrar montos' : 'Modo discreto' }}</span>
+      </button>
 
       <!-- Dashboard -->
       <router-link to="/" class="nav-item mobile-visible">
@@ -78,6 +87,12 @@
       <router-link to="/budgets" class="nav-item">
         <i class="fa-solid fa-chart-pie nav-icon"></i>
         <span>Presupuestos</span>
+      </router-link>
+
+      <!-- Gastos fijos (Solo Desktop) -->
+      <router-link to="/recurring" class="nav-item">
+        <i class="fa-solid fa-calendar-check nav-icon"></i>
+        <span>Gastos fijos</span>
       </router-link>
 
       <!-- Préstamos (Solo Desktop) -->
@@ -141,6 +156,12 @@
             <span>Escanear Recibo (IA)</span>
           </button>
 
+          <!-- Registro rápido por texto -->
+          <button class="sheet-btn quick" @click="triggerQuickAction('quick')">
+            <div class="btn-icon-circle"><i class="fa-solid fa-bolt"></i></div>
+            <span>Registro rápido (texto)</span>
+          </button>
+
           <!-- 3º: Ingreso -->
           <button class="sheet-btn income" @click="triggerQuickAction('income')">
             <div class="btn-icon-circle"><i class="fa-solid fa-plus"></i></div>
@@ -182,6 +203,14 @@
               <i class="fa-solid fa-chart-pie"></i>
             </span>
             <span>Presupuestos</span>
+            <i class="fa-solid fa-chevron-right arrow-icon"></i>
+          </router-link>
+
+          <router-link to="/recurring" class="settings-menu-item" @click="showMobileSettings = false">
+            <span class="item-icon" style="background:#0ea5e9;">
+              <i class="fa-solid fa-calendar-check"></i>
+            </span>
+            <span>Gastos fijos</span>
             <i class="fa-solid fa-chevron-right arrow-icon"></i>
           </router-link>
 
@@ -260,6 +289,7 @@
 <script>
 import { ref, onMounted, watch } from 'vue'
 import { getActiveProvider } from './utils/aiProvider.js'
+import { privacyMode, togglePrivacyMode } from './utils/money.js'
 import { useRouter, useRoute } from 'vue-router'
 
 export default {
@@ -477,13 +507,19 @@ export default {
       showQuickActions,
       showMobileSettings,
       sheetMaxHeight,
-      triggerQuickAction
+      triggerQuickAction,
+      privacyMode,
+      togglePrivacyMode
     }
   }
 }
 </script>
 
 <style>
+/* Botón de modo discreto en la barra lateral: luce como un enlace más */
+.privacy-toggle {
+  text-align: left;
+}
 /* Botón de Tema Flotante (Apple HIG) */
 .theme-toggle-floating {
   position: fixed;

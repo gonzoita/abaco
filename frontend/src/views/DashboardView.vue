@@ -26,6 +26,21 @@
       </button>
     </div>
 
+    <!-- Registro rápido por texto: "150 tacos tarjeta bbva" (sin IA, utils/quickEntry.js) -->
+    <form class="glass-card quick-entry" @submit.prevent="submitQuickEntry">
+      <i class="fa-solid fa-bolt quick-entry-icon"></i>
+      <input
+        ref="quickEntryInput"
+        v-model="quickEntryText"
+        type="text"
+        enterkeyhint="done"
+        autocomplete="off"
+        placeholder="Ej: 150 tacos tarjeta bbva"
+        aria-label="Registro rápido"
+      />
+      <button type="submit" class="btn-primary" :disabled="!quickEntryText.trim()">Registrar</button>
+    </form>
+
     <!-- Mientras carga por primera vez, mostrar un indicador en vez de "$0"
          (antes se veían montos en cero por un instante hasta que llegaban
          los datos reales, y en un pico de carga del hosting ese instante
@@ -479,12 +494,11 @@
             <label for="installments">Diferir a cuotas (meses)</label>
             <select id="installments" v-model.number="form.installments_total">
               <option value="1">1 cuota (sin diferir)</option>
-              <option value="3">3 cuotas</option>
-              <option value="6">6 cuotas</option>
-              <option value="12">12 cuotas</option>
-              <option value="24">24 cuotas</option>
-              <option value="36">36 cuotas</option>
+              <option v-for="n in [2, 3, 6, 9, 12, 18, 24, 36, 48]" :key="n" :value="n">{{ n }} cuotas</option>
             </select>
+            <small v-if="form.installments_total > 1 && form.amount" style="font-size:12px; color:var(--text-muted);">
+              Pagarás {{ formatCurrency(form.amount / form.installments_total) }} al mes durante {{ form.installments_total }} meses.
+            </small>
           </div>
 
           <div v-if="budgetExceededWarning" class="warning-msg">
@@ -555,9 +569,11 @@
 </template>
 
 <script>
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { API_BASE } from '../config.js'
+import { formatMoney } from '../utils/money.js'
+import { parseQuickEntry } from '../utils/quickEntry.js'
 import { fetchJsonSafe } from '../utils/fetchSafe.js'
 
 export default {
@@ -1006,10 +1022,12 @@ export default {
 
     const completeReminder = async (id) => {
       const token = localStorage.getItem('token')
+      // Un gasto fijo marcado como pagado se registra como movimiento real.
+      if (String(id).startsWith('recur-') && !confirm('¿Registrar este pago fijo ahora? Se descontará de su cuenta y pasará al siguiente vencimiento.')) return
       try {
         const response = await fetch(`${API_BASE}/reminders.php?id=${id}`, {
           method: 'PUT',
-          headers: { 'Authorization': `Bearer ${token}` }
+          headers: { 'Authorization': `Bearer ${token}`, 'X-Workspace': localStorage.getItem('active_workspace') || 'personal' }
         })
 
         if (!response.ok) {
@@ -1085,6 +1103,30 @@ export default {
     const closeModal = () => {
       showModal.value = false
       editingTransaction.value = null
+    }
+
+    // Registro rápido: se interpreta el texto y se abre el formulario ya
+    // lleno, para confirmar con un toque (o corregir lo que no entendió).
+    const quickEntryText = ref('')
+    const quickEntryInput = ref(null)
+    const submitQuickEntry = () => {
+      const text = quickEntryText.value.trim()
+      if (!text) return
+      const parsed = parseQuickEntry(text, { accounts: accounts.value, categories: categories.value })
+      editingTransaction.value = null
+      modalType.value = parsed.type
+      form.value = {
+        amount: parsed.amount || '',
+        date: parsed.date,
+        description: parsed.description || text,
+        tags: '',
+        account_id: parsed.account_id || accounts.value[0]?.id || '',
+        category_id: parsed.category_id || null,
+        installments_total: 1
+      }
+      modalError.value = parsed.amount ? '' : 'No encontré el monto: escríbelo abajo.'
+      quickEntryText.value = ''
+      showModal.value = true
     }
 
     const startEditTransaction = (tx) => {
@@ -1352,23 +1394,7 @@ export default {
     })
 
     // Helpers
-    const formatCurrency = (val) => {
-      let currencyCode = 'COP'
-      try {
-        const user = JSON.parse(localStorage.getItem('user'))
-        if (user && user.currency) {
-          currencyCode = user.currency
-        }
-      } catch (e) {}
-
-      const locale = currencyCode === 'COP' ? 'es-CO' : (currencyCode === 'MXN' ? 'es-MX' : (currencyCode === 'USD' ? 'en-US' : 'de-DE'))
-      return new Intl.NumberFormat(locale, {
-        style: 'currency',
-        currency: currencyCode,
-        minimumFractionDigits: currencyCode === 'USD' || currencyCode === 'EUR' ? 2 : 0,
-        maximumFractionDigits: currencyCode === 'USD' || currencyCode === 'EUR' ? 2 : 0
-      }).format(val)
-    }
+    const formatCurrency = (val) => formatMoney(val)
 
     const formatDate = (dateStr) => {
       const options = { day: 'numeric', month: 'short' }
@@ -1397,6 +1423,8 @@ export default {
         openTransactionModal('ingreso')
       } else if (action === 'expense') {
         openTransactionModal('egreso')
+      } else if (action === 'quick') {
+        nextTick(() => quickEntryInput.value?.focus())
       }
       // Limpiar ?action=...&t=... de la URL una vez manejada, para que un
       // refresh de página no vuelva a abrir el mismo modal solo.
@@ -1551,6 +1579,9 @@ export default {
       saveTransaction,
       deleteTransaction,
       completeReminder,
+      quickEntryText,
+      quickEntryInput,
+      submitQuickEntry,
       handleReceiptScan,
       formatCurrency,
       formatDate,
@@ -1577,6 +1608,25 @@ export default {
 </script>
 
 <style scoped>
+.quick-entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 14px;
+  margin-bottom: 18px;
+}
+.quick-entry-icon { color: var(--color-primary); }
+.quick-entry input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  height: 38px;
+  padding: 0;
+  font-size: 14px;
+}
+.quick-entry input:focus { box-shadow: none; }
+.quick-entry .btn-primary { height: 38px; padding: 0 16px; font-size: 13px; flex-shrink: 0; }
 .dashboard-container {
   display: flex;
   flex-direction: column;

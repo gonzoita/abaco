@@ -473,6 +473,7 @@
 <script>
 import { ref, computed, onMounted } from 'vue'
 import { API_BASE, GOOGLE_CLIENT_ID } from '../config.js'
+import { formatMoney } from '../utils/money.js'
 import { daysSince, isBackupStale, readLastBackup, recordBackup } from '../utils/backupReminder.js'
 import { PROVIDERS, detectProvider, getActiveProvider, getStoredKey, rememberKey, activateProvider, forgetKey, keyIsRejected } from '../utils/aiProvider.js'
 
@@ -1137,23 +1138,7 @@ export default {
       }
     }
 
-    const formatCurrency = (val) => {
-      let currencyCode = 'COP'
-      try {
-        const user = JSON.parse(localStorage.getItem('user'))
-        if (user && user.currency) {
-          currencyCode = user.currency
-        }
-      } catch (e) {}
-
-      const locale = currencyCode === 'COP' ? 'es-CO' : (currencyCode === 'MXN' ? 'es-MX' : (currencyCode === 'USD' ? 'en-US' : 'de-DE'))
-      return new Intl.NumberFormat(locale, {
-        style: 'currency',
-        currency: currencyCode,
-        minimumFractionDigits: currencyCode === 'USD' || currencyCode === 'EUR' ? 2 : 0,
-        maximumFractionDigits: currencyCode === 'USD' || currencyCode === 'EUR' ? 2 : 0
-      }).format(val)
-    }
+    const formatCurrency = (val) => formatMoney(val)
 
     onMounted(() => {
       fetchSettings()

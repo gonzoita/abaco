@@ -3,6 +3,7 @@
 require_once __DIR__ . '/cors.php';
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/auth_helper.php';
+require_once __DIR__ . '/../lib/recurrences_logic.php';
 
 $userData = authenticate();
 $userId = $userData['user_id'];
@@ -86,16 +87,14 @@ if ($method === 'GET') {
             }
         }
 
-        // 4. Generar recordatorios virtuales de Servicios / Suscripciones Recurrentes
-        // Los pagos recurrentes no guardan el espacio: lo toman de su categoría.
-        $cWsCond = get_workspace_sql_clause('c.workspace');
+        // 4. Generar recordatorios virtuales de gastos fijos (recurrences_logic.php)
         $stmtRecur = $db->prepare("
-            SELECT r.*, c.name as category_name 
-            FROM recurrences r 
-            JOIN categories c ON r.category_id = c.id 
-            WHERE r.user_id = ? AND r.active = 1 AND {$cWsCond}
+            SELECT r.*, c.name as category_name
+            FROM recurrences r
+            JOIN categories c ON r.category_id = c.id
+            WHERE r.user_id = ? AND r.active = 1 AND " . ws_sql('r.workspace') . " = ?
         ");
-        $stmtRecur->execute([$userId]);
+        $stmtRecur->execute([$userId, ws_norm($workspace)]);
         $recurrences = $stmtRecur->fetchAll();
 
         $recurReminders = [];
@@ -108,8 +107,8 @@ if ($method === 'GET') {
                 $recurReminders[] = [
                     "id" => "recur-" . $rec['id'],
                     "user_id" => $userId,
-                    "title" => "Servicio / Pago Recurrente",
-                    "description" => "Pago programado para: " . $rec['description'],
+                    "title" => (($rec['type'] ?? 'egreso') === 'ingreso' ? "Ingreso fijo" : "Gasto fijo") . (intval($rec['auto_post'] ?? 1) ? " (se registra solo)" : ""),
+                    "description" => $rec['description'],
                     "due_date" => $dueDateStr,
                     "status" => "pendiente",
                     "type" => "servicio",
@@ -187,32 +186,16 @@ if ($method === 'PUT') {
             // lo marcamos simulado o creamos la transacción en su lugar.
             // Para servicios recurrentes, podemos actualizar la fecha del próximo pago `next_due_date`.
             if (strpos($id, 'recur-') === 0) {
+                // Marcarlo como hecho registra el pago de una vez (con su
+                // movimiento y saldo) y pasa al siguiente vencimiento.
                 $recurId = intval(substr($id, 6));
-                
-                $stmtRec = $db->prepare("SELECT next_due_date, frequency FROM recurrences WHERE id = ? AND user_id = ?");
-                $stmtRec->execute([$recurId, $userId]);
-                $rec = $stmtRec->fetch();
-
-                if ($rec) {
-                    $nextDueDate = $rec['next_due_date'];
-                    // Calcular el próximo vencimiento según la frecuencia
-                    switch ($rec['frequency']) {
-                        case 'semanal': $next = '+1 week'; break;
-                        case 'quincenal': $next = '+2 weeks'; break;
-                        case 'anual': $next = '+1 year'; break;
-                        case 'diario': $next = '+1 day'; break;
-                        case 'mensual':
-                        default: $next = '+1 month'; break;
-                    }
-                    $newDueDate = date('Y-m-d', strtotime($next, strtotime($nextDueDate)));
-                    
-                    $stmtUp = $db->prepare("UPDATE recurrences SET next_due_date = ? WHERE id = ?");
-                    $stmtUp->execute([$newDueDate, $recurId]);
-                    
-                    echo json_encode(["message" => "Vencimiento recurrente actualizado al: " . $newDueDate]);
-                } else {
-                    throw new Exception("Configuración recurrente no encontrada.");
+                $rec = rec_find($db, $userId, $workspace, $recurId);
+                $posted = rec_post_one($db, $rec, min(date('Y-m-d'), $rec['next_due_date']), $rec['next_due_date']);
+                if (!$posted) {
+                    throw new Exception("No se pudo registrar el pago: ya se había registrado o la cuenta no existe.");
                 }
+                $next = rec_find($db, $userId, $workspace, $recurId)['next_due_date'];
+                echo json_encode(["message" => "Pago registrado. Próximo vencimiento: " . $next]);
             } else {
                 echo json_encode(["message" => "Recordatorio procesado localmente."]);
             }

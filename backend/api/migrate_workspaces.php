@@ -296,6 +296,45 @@ try {
         mark_migration_done($db, 'performance_indexes_v1');
     }
 
+    // Gastos e ingresos fijos que se registran solos (recurrences_logic.php).
+    // La tabla existía sin uso: se le agrega su propio espacio (antes se
+    // deducía de la categoría), el tipo y si se registra solo.
+    if (!migration_done($db, 'recurrences_v2')) {
+        $db->exec("CREATE TABLE IF NOT EXISTS recurrences (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id INT NOT NULL,
+            account_id INT NOT NULL,
+            category_id INT NOT NULL,
+            amount DECIMAL(15, 2) NOT NULL,
+            description VARCHAR(255) NULL,
+            frequency ENUM('diario', 'semanal', 'quincenal', 'mensual', 'anual') NOT NULL,
+            start_date DATE NOT NULL,
+            next_due_date DATE NOT NULL,
+            active TINYINT(1) DEFAULT 1
+        ) ENGINE=InnoDB");
+        $recCols = array_map('strtolower', $db->query("SHOW COLUMNS FROM recurrences")->fetchAll(PDO::FETCH_COLUMN));
+        $addRec = [
+            'type' => "VARCHAR(10) NOT NULL DEFAULT 'egreso'",
+            'auto_post' => "TINYINT(1) NOT NULL DEFAULT 1",
+            'workspace' => "VARCHAR(20) NOT NULL DEFAULT 'personal'",
+        ];
+        foreach ($addRec as $col => $def) {
+            if (!in_array($col, $recCols, true)) {
+                $db->exec("ALTER TABLE recurrences ADD COLUMN {$col} {$def}");
+                $migrated[] = "recurrences ({$col})";
+            }
+        }
+        if (!in_array('workspace', $recCols, true)) {
+            $db->exec("UPDATE recurrences r JOIN categories c ON c.id = r.category_id SET r.workspace = COALESCE(NULLIF(c.workspace, ''), 'personal')");
+        }
+        $txCols = array_map('strtolower', $db->query("SHOW COLUMNS FROM transactions")->fetchAll(PDO::FETCH_COLUMN));
+        if (!in_array('recurrence_id', $txCols, true)) {
+            $db->exec("ALTER TABLE transactions ADD COLUMN recurrence_id INT NULL");
+            $migrated[] = "transactions (recurrence_id)";
+        }
+        mark_migration_done($db, 'recurrences_v2');
+    }
+
     echo json_encode([
         "success" => true,
         "message" => "Migración de espacios de trabajo (workspaces) completada con éxito.",
