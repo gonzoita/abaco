@@ -5,6 +5,7 @@ require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/auth_helper.php';
 require_once __DIR__ . '/../lib/workspace_data.php';
 require_once __DIR__ . '/../lib/recurrences_logic.php';
+require_once __DIR__ . '/../lib/client_refs.php';
 
 function get_db_columns($db, $tableName) {
     static $colsCache = [];
@@ -193,8 +194,22 @@ if ($method === 'POST') {
         exit();
     }
 
+    // Envío reintentado desde la cola sin conexión: si ya se registró, se
+    // responde con el movimiento existente en vez de crearlo otra vez.
+    $clientRef = client_ref_from_request();
+
     try {
         $db->beginTransaction();
+
+        if ($clientRef !== null && !client_ref_claim($db, $userId, $clientRef)) {
+            $db->rollBack();
+            echo json_encode([
+                "message" => "Este movimiento ya estaba registrado.",
+                "transaction_id" => client_ref_record_id($db, $userId, $clientRef),
+                "duplicate" => true
+            ]);
+            exit();
+        }
 
         // Validar que la cuenta origen pertenezca al usuario
         // Usamos SELECT * para evitar fallos si tax_exempt aún no existe en la BD
@@ -284,6 +299,10 @@ if ($method === 'POST') {
                 $stmtUpdateTaxBalance = $db->prepare("UPDATE accounts SET balance = balance - ? WHERE id = ?");
                 $stmtUpdateTaxBalance->execute([$taxAmount, $accountId]);
             }
+        }
+
+        if ($clientRef !== null) {
+            client_ref_attach($db, $userId, $clientRef, $newTransactionId);
         }
 
         $db->commit();

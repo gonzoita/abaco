@@ -305,6 +305,24 @@
 
     <!-- Contenido principal -->
     <main class="content-wrapper">
+      <!-- Estado sin conexión: qué se está viendo y qué falta por enviar -->
+      <div v-if="isAuthenticated && (!offline.online || offline.pending > 0 || offline.syncing)" class="offline-banner" :class="{ syncing: offline.online }" role="status">
+        <i class="fa-solid" :class="offline.online ? 'fa-rotate fa-spin' : 'fa-wifi'"></i>
+        <span v-if="!offline.online">
+          Sin conexión{{ offline.servingCache ? ' · ves tus últimos datos guardados' : '' }}.
+          <template v-if="offline.pending"> {{ offline.pending }} {{ offline.pending === 1 ? 'movimiento espera' : 'movimientos esperan' }} para enviarse.</template>
+          <template v-else> Puedes seguir anotando gastos e ingresos.</template>
+        </span>
+        <span v-else>Enviando {{ offline.pending }} {{ offline.pending === 1 ? 'movimiento guardado' : 'movimientos guardados' }} sin conexión...</span>
+      </div>
+      <div v-if="isAuthenticated && syncNotice" class="offline-banner done" role="status" @click="syncNotice = ''">
+        <i class="fa-solid fa-circle-check"></i><span>{{ syncNotice }}</span>
+      </div>
+      <div v-if="isAuthenticated && offline.failed.length" class="offline-banner failed" role="alert">
+        <i class="fa-solid fa-triangle-exclamation"></i>
+        <span>No se pudo registrar: {{ offline.failed.map(f => f.desc + ' — ' + f.reason).join('; ') }}</span>
+        <button class="offline-close" @click="offline.failed.splice(0)">&times;</button>
+      </div>
       <router-view v-slot="{ Component }">
         <transition name="fade" mode="out-in">
           <component :is="Component" @auth-change="checkAuth" />
@@ -318,6 +336,7 @@
 import { ref, onMounted, watch } from 'vue'
 import { getActiveProvider } from './utils/aiProvider.js'
 import { privacyMode, togglePrivacyMode } from './utils/money.js'
+import { offlineState, offlineFetch, startOfflineSync, flushQueue, cacheClear } from './utils/offline.js'
 import { useRouter, useRoute } from 'vue-router'
 
 export default {
@@ -377,6 +396,8 @@ export default {
     }
 
     const logout = () => {
+      // La copia sin conexión es de esta cuenta: no se deja en el dispositivo.
+      cacheClear()
       window._sessionExpiredHandled = false
       localStorage.removeItem('token')
       localStorage.removeItem('user')
@@ -454,7 +475,10 @@ export default {
           }
         }
 
-        return originalFetch(url, options).then(response => {
+        // Las peticiones a nuestro backend pasan por la capa sin conexión
+        // (copia de lecturas y cola de movimientos nuevos).
+        const doFetch = isOwnBackend ? offlineFetch(originalFetch, url, options) : originalFetch(url, options)
+        return doFetch.then(response => {
           if (isOwnBackend) {
             // El backend renueva el token cuando le queda poca vida: si viene
             // uno nuevo, se guarda para que la sesión no caduque estando activo.
@@ -477,7 +501,21 @@ export default {
         })
       }
       window._fetchPatched = true
+      startOfflineSync(originalFetch)
+      window._rawFetch = originalFetch
     }
+
+    const offline = offlineState
+    const syncNotice = ref('')
+    let syncNoticeTimer = null
+    window.addEventListener('abaco-synced', (e) => {
+      const n = e.detail?.sent || 0
+      syncNotice.value = n === 1 ? 'Se envió el movimiento que guardaste sin conexión.' : `Se enviaron ${n} movimientos que guardaste sin conexión.`
+      clearTimeout(syncNoticeTimer)
+      syncNoticeTimer = setTimeout(() => { syncNotice.value = '' }, 6000)
+    })
+    // Al entrar con otra cuenta se revisa si esa cuenta tiene pendientes.
+    window.addEventListener('user-updated', () => flushQueue(window._rawFetch || window.fetch).catch(() => {}))
 
     const activeWorkspace = ref(localStorage.getItem('active_workspace') || 'personal')
     const businessName = ref('')
@@ -520,6 +558,8 @@ export default {
     })
 
     return {
+      offline,
+      syncNotice,
       activeWorkspace,
       businessName,
       toggleWorkspace,
@@ -839,4 +879,18 @@ body.light-theme .logout-color { background: #ff3b30; }
 
 <style>
 /* Estilos globales importados en main.css */
+.offline-banner {
+  display: flex; align-items: center; gap: 10px; margin: 0 0 14px; padding: 10px 14px;
+  border-radius: 12px; font-size: 13px; line-height: 1.35;
+  background: rgba(234, 179, 8, 0.12); border: 1px solid rgba(234, 179, 8, 0.35); color: var(--text-primary);
+}
+.offline-banner i { color: #eab308; flex-shrink: 0; }
+.offline-banner.syncing { background: rgba(59, 130, 246, 0.12); border-color: rgba(59, 130, 246, 0.35); }
+.offline-banner.syncing i { color: #3b82f6; }
+.offline-banner.done { background: rgba(16, 185, 129, 0.12); border-color: rgba(16, 185, 129, 0.35); cursor: pointer; }
+.offline-banner.done i { color: #10b981; }
+.offline-banner.failed { background: rgba(239, 68, 68, 0.12); border-color: rgba(239, 68, 68, 0.35); }
+.offline-banner.failed i { color: #ef4444; }
+.offline-banner span { flex: 1; }
+.offline-close { background: none; border: none; color: var(--text-secondary); font-size: 18px; cursor: pointer; }
 </style>

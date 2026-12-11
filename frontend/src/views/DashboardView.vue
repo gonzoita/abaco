@@ -1481,6 +1481,8 @@ export default {
       fetchAchievements()
       window.addEventListener('workspace-changed', handleWorkspaceChanged)
       window.addEventListener('user-updated', updateWorkspaceInfo)
+      // Al enviarse lo guardado sin conexión, los saldos cambian.
+      window.addEventListener('abaco-synced', handleWorkspaceChanged)
       // Ejecutar acción de URL si existe después de cargar
       setTimeout(() => {
         handleUrlAction()
@@ -1490,6 +1492,7 @@ export default {
     onUnmounted(() => {
       window.removeEventListener('workspace-changed', handleWorkspaceChanged)
       window.removeEventListener('user-updated', updateWorkspaceInfo)
+      window.removeEventListener('abaco-synced', handleWorkspaceChanged)
     })
 
     // Recibe la categoría completa (no solo el nombre) porque se necesita su

@@ -22,3 +22,4 @@ require_once __DIR__ . '/../backend/lib/loans_cash.php';
 require_once __DIR__ . '/../backend/lib/recurrences_logic.php';
 require_once __DIR__ . '/../backend/lib/achievements.php';
 require_once __DIR__ . '/../backend/lib/vacas.php';
+require_once __DIR__ . '/../backend/lib/client_refs.php';

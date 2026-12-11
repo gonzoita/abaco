@@ -401,6 +401,20 @@ try {
         mark_migration_done($db, 'vacas_v1');
     }
 
+    // Referencias de los envíos hechos sin conexión (idempotencia: un
+    // reintento no crea el movimiento dos veces). Ver lib/client_refs.php.
+    if (!migration_done($db, 'client_refs_v1')) {
+        $db->exec("CREATE TABLE IF NOT EXISTS client_refs (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id INT NOT NULL,
+            client_ref VARCHAR(64) NOT NULL,
+            record_id INT NULL,
+            created_at DATETIME NOT NULL,
+            UNIQUE KEY uq_client_ref (user_id, client_ref)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        mark_migration_done($db, 'client_refs_v1');
+    }
+
     echo json_encode([
         "success" => true,
         "message" => "Migración de espacios de trabajo (workspaces) completada con éxito.",
