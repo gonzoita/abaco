@@ -1,83 +1,128 @@
-const CACHE_NAME = 'abaco-finanzas-v3';
-const ASSETS = [
-  './',
-  './index.html',
-  './manifest.json',
-];
+// Service worker de Ábaco: permite abrir la app sin conexión.
+//
+// Antes se desactivó porque servía versiones viejas después de cada deploy.
+// Esta versión evita ese problema por diseño:
+// - La página (index.html / navegaciones) va SIEMPRE primero a la red; la
+//   copia guardada solo se usa si no hay conexión. Con red, el usuario
+//   recibe la versión recién publicada.
+// - Solo los archivos de assets/ con hash en el nombre (BUILD-xxxx.js) se
+//   sirven desde caché: un deploy genera nombres nuevos, así que una copia
+//   guardada nunca puede quedar desactualizada.
+// - La API (backend/api) no pasa por aquí: los datos sin conexión los maneja
+//   la app (src/utils/offline.js) con IndexedDB, por usuario.
+const PAGES = 'abaco-pages-v4'
+const ASSETS = 'abaco-assets-v4'
+const MAX_ASSETS = 120
 
-// Instalar Service Worker y guardar en caché archivos estáticos básicos
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(ASSETS);
-    }).then(() => self.skipWaiting())
-  );
-});
+    caches.open(PAGES)
+      .then((cache) => cache.addAll(['./', './index.html', './manifest.json']))
+      .catch(() => {})
+      .then(() => self.skipWaiting())
+  )
+})
 
-// Activar SW y limpiar cachés antiguas (incluyendo antigravity-finanzas)
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => {
-      return Promise.all(
-        keys.map((key) => {
-          if (key !== CACHE_NAME) {
-            return caches.delete(key);
-          }
-        })
-      );
-    }).then(() => self.clients.claim())
-  );
-});
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== PAGES && k !== ASSETS).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
+  )
+})
 
-// Estrategia de Fetch: Network-First para index.html, manifest.json y navegaciones
-self.addEventListener('fetch', (event) => {
-  const url = new URL(event.request.url);
+// Recorta el caché de assets: las versiones de deploys anteriores sobran.
+async function trimAssets() {
+  const cache = await caches.open(ASSETS)
+  const keys = await cache.keys()
+  for (let i = 0; i < keys.length - MAX_ASSETS; i++) await cache.delete(keys[i])
+}
 
-  // Evitar cachear llamadas a la API o recursos externos (como la API de Gemini)
-  if (url.pathname.includes('/backend/api/') || url.hostname.includes('googleapis.com')) {
-    event.respondWith(fetch(event.request));
-    return;
-  }
-
-  // Estrategia Network-First para index.html, manifest.json y navegaciones base para garantizar actualización inmediata
-  if (event.request.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('index.html') || url.pathname.endsWith('manifest.json') || url.pathname.endsWith('sw.js')) {
-    event.respondWith(
-      fetch(event.request)
-        .then((networkResponse) => {
-          if (networkResponse.status === 200) {
-            const responseToCache = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(event.request, responseToCache);
-            });
-          }
-          return networkResponse;
-        })
-        .catch(() => {
-          return caches.match(event.request).then((cachedResponse) => {
-            if (cachedResponse) return cachedResponse;
-            return caches.match('./index.html');
-          });
-        })
-    );
-    return;
-  }
-
-  // Estrategia Cache-First para otros estáticos (JS, CSS, Imágenes)
-  event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
-      if (cachedResponse) {
-        return cachedResponse;
+// Tras traer la página con red, guarda en caché TODAS las pantallas de esta
+// versión (el bundle principal nombra cada vista que carga bajo demanda),
+// para que cualquier sección abra sin conexión aunque no se haya visitado.
+async function warmAssets(html, baseUrl) {
+  try {
+    const cache = await caches.open(ASSETS)
+    const entry = [...html.matchAll(/assets\/[\w.-]+\.(?:js|css)/g)].map((m) => m[0])
+    const urls = new Set(entry.map((p) => new URL(p, baseUrl).href))
+    for (const p of entry.filter((e) => e.endsWith('.js'))) {
+      const res = await fetch(new URL(p, baseUrl))
+      if (!res.ok) continue
+      const code = await res.clone().text()
+      await cache.put(new URL(p, baseUrl).href, res)
+      for (const m of code.matchAll(/"\.\/([\w.-]+\.(?:js|css))"/g)) {
+        urls.add(new URL('assets/' + m[1], baseUrl).href)
       }
-      
-      return fetch(event.request).then((networkResponse) => {
-        if (event.request.method === 'GET' && networkResponse.status === 200) {
-          const responseToCache = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(event.request, responseToCache);
-          });
+    }
+    for (const u of urls) {
+      if (!(await cache.match(u))) {
+        const res = await fetch(u).catch(() => null)
+        if (res && res.ok) await cache.put(u, res)
+      }
+    }
+    await trimAssets()
+  } catch (e) { /* sin red o sin espacio: se intentará en la próxima visita */ }
+}
+
+function isPage(request, url) {
+  return request.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('index.html') || url.pathname.endsWith('manifest.json')
+}
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event
+  if (request.method !== 'GET') return
+  const url = new URL(request.url)
+  if (url.origin !== self.location.origin) return
+  if (url.pathname.includes('/backend/') || url.pathname.endsWith('sw.js')) return
+
+  if (isPage(request, url)) {
+    event.respondWith(
+      fetch(request)
+        .then((res) => {
+          if (res.ok) {
+            const copy = res.clone()
+            caches.open(PAGES).then((c) => c.put(request.mode === 'navigate' ? './index.html' : request, copy))
+            if (!url.pathname.endsWith('manifest.json')) {
+              const forWarm = res.clone()
+              event.waitUntil(forWarm.text().then((html) => warmAssets(html, new URL('./', self.location.href).href)))
+            }
+          }
+          return res
+        })
+        .catch(async () => {
+          const cache = await caches.open(PAGES)
+          return (await cache.match(request)) || (await cache.match('./index.html')) || Response.error()
+        })
+    )
+    return
+  }
+
+  if (url.pathname.includes('/assets/')) {
+    event.respondWith(
+      caches.open(ASSETS).then(async (cache) => {
+        const hit = await cache.match(request)
+        if (hit) return hit
+        const res = await fetch(request)
+        if (res.ok) {
+          cache.put(request, res.clone()).then(trimAssets)
         }
-        return networkResponse;
-      });
-    })
-  );
-});
+        return res
+      })
+    )
+    return
+  }
+
+  // Íconos, favicon y demás: de la red, y la copia guardada si no hay señal.
+  event.respondWith(
+    fetch(request)
+      .then((res) => {
+        if (res.ok) {
+          const copy = res.clone()
+          caches.open(PAGES).then((c) => c.put(request, copy))
+        }
+        return res
+      })
+      .catch(() => caches.match(request).then((hit) => hit || Response.error()))
+  )
+})

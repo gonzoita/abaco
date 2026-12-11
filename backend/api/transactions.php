@@ -4,6 +4,8 @@ require_once __DIR__ . '/cors.php';
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/auth_helper.php';
 require_once __DIR__ . '/../lib/workspace_data.php';
+require_once __DIR__ . '/../lib/recurrences_logic.php';
+require_once __DIR__ . '/../lib/client_refs.php';
 
 function get_db_columns($db, $tableName) {
     static $colsCache = [];
@@ -66,6 +68,15 @@ if (!$input) {
 $workspace = get_active_workspace();
 
 if ($method === 'GET') {
+    // Sin cron en el hosting: al abrir los movimientos se registran los
+    // gastos/ingresos fijos que ya vencieron. Un fallo aquí no tumba la lista.
+    if (!$id) {
+        try {
+            rec_post_due($db, $userId, $workspace, date('Y-m-d'));
+        } catch (Throwable $e) {
+            error_log("rec_post_due: " . $e->getMessage());
+        }
+    }
     $tWsCond = get_workspace_sql_clause('t.workspace');
     if ($id) {
         $stmt = $db->prepare("SELECT t.*, COALESCE(a.name, 'Cuenta') as account_name, c.name as category_name, c.color as category_color 
@@ -96,6 +107,8 @@ if ($method === 'GET') {
         // Los movimientos sin categoría no se pueden pedir con category_id
         // (es NULL en la base de datos), así que llevan su propia bandera.
         $uncategorized = isset($_GET['uncategorized']) && $_GET['uncategorized'] === '1';
+        // Compras diferidas a cuotas (pantalla "Compras a cuotas").
+        $onlyInstallments = isset($_GET['installments']) && $_GET['installments'] === '1';
 
         $sql = "SELECT t.*, COALESCE(a.name, 'Cuenta') as account_name, c.name as category_name, c.color as category_color, c.icon as category_icon
                 FROM transactions t 
@@ -114,6 +127,9 @@ if ($method === 'GET') {
         } elseif ($categoryId) {
             $sql .= " AND t.category_id = :category_id";
             $params[':category_id'] = $categoryId;
+        }
+        if ($onlyInstallments) {
+            $sql .= " AND t.installments_total > 1 AND t.type = 'egreso'";
         }
         if ($type) {
             $sql .= " AND t.type = :type";
@@ -178,8 +194,22 @@ if ($method === 'POST') {
         exit();
     }
 
+    // Envío reintentado desde la cola sin conexión: si ya se registró, se
+    // responde con el movimiento existente en vez de crearlo otra vez.
+    $clientRef = client_ref_from_request();
+
     try {
         $db->beginTransaction();
+
+        if ($clientRef !== null && !client_ref_claim($db, $userId, $clientRef)) {
+            $db->rollBack();
+            echo json_encode([
+                "message" => "Este movimiento ya estaba registrado.",
+                "transaction_id" => client_ref_record_id($db, $userId, $clientRef),
+                "duplicate" => true
+            ]);
+            exit();
+        }
 
         // Validar que la cuenta origen pertenezca al usuario
         // Usamos SELECT * para evitar fallos si tax_exempt aún no existe en la BD
@@ -269,6 +299,10 @@ if ($method === 'POST') {
                 $stmtUpdateTaxBalance = $db->prepare("UPDATE accounts SET balance = balance - ? WHERE id = ?");
                 $stmtUpdateTaxBalance->execute([$taxAmount, $accountId]);
             }
+        }
+
+        if ($clientRef !== null) {
+            client_ref_attach($db, $userId, $clientRef, $newTransactionId);
         }
 
         $db->commit();

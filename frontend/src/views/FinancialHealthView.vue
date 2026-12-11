@@ -171,6 +171,7 @@
 <script>
 import { ref, onMounted } from 'vue'
 import { API_BASE } from '../config.js'
+import { formatMoney } from '../utils/money.js'
 
 export default {
   name: 'FinancialHealthView',
@@ -191,14 +192,7 @@ export default {
 
     const capitalize = (text) => text ? text.charAt(0).toUpperCase() + text.slice(1) : ''
 
-    const formatCurrency = (val) => {
-      return new Intl.NumberFormat('es-CO', {
-        style: 'currency',
-        currency: currencyCode.value,
-        minimumFractionDigits: currencyCode.value === 'USD' || currencyCode.value === 'EUR' ? 2 : 0,
-        maximumFractionDigits: currencyCode.value === 'USD' || currencyCode.value === 'EUR' ? 2 : 0
-      }).format(val || 0)
-    }
+    const formatCurrency = (val) => formatMoney(val, { currency: currencyCode.value })
 
     const renderFormattedText = (raw) => {
       if (!raw) return ''

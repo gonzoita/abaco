@@ -52,6 +52,9 @@ CREATE TABLE IF NOT EXISTS recurrences (
     start_date DATE NOT NULL,
     next_due_date DATE NOT NULL,
     active TINYINT(1) DEFAULT 1,
+    type VARCHAR(10) NOT NULL DEFAULT 'egreso', -- egreso / ingreso
+    auto_post TINYINT(1) NOT NULL DEFAULT 1, -- 1 = se registra solo al vencer
+    workspace VARCHAR(20) NOT NULL DEFAULT 'personal',
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
     FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE

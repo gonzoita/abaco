@@ -14,6 +14,9 @@
         </button>
       </div>
       <div class="mobile-header-actions" style="display: flex; align-items: center;">
+        <button class="theme-toggle-btn-mobile" @click="togglePrivacyMode" :title="privacyMode ? 'Mostrar montos' : 'Ocultar montos (modo discreto)'" :aria-pressed="privacyMode" style="background:none; border:none; color:var(--text-primary); font-size:18px; cursor:pointer; margin-right:14px;">
+          <i :class="privacyMode ? 'fa-solid fa-eye-slash' : 'fa-solid fa-eye'"></i>
+        </button>
         <button class="theme-toggle-btn-mobile" @click="toggleTheme" title="Cambiar tema" style="background:none; border:none; color:var(--text-primary); font-size:18px; cursor:pointer;">
           <i :class="currentTheme === 'dark' ? 'fa-solid fa-sun' : 'fa-solid fa-moon'"></i>
         </button>
@@ -41,6 +44,12 @@
         </div>
         <i class="fa-solid fa-arrows-rotate" style="font-size:12px; color:var(--text-secondary);"></i>
       </div>
+
+      <!-- Modo discreto: oculta los montos en toda la app (Solo Desktop; en móvil va arriba) -->
+      <button type="button" class="nav-item privacy-toggle" @click="togglePrivacyMode" :aria-pressed="privacyMode">
+        <i :class="privacyMode ? 'fa-solid fa-eye-slash nav-icon' : 'fa-solid fa-eye nav-icon'"></i>
+        <span>{{ privacyMode ? 'Mostrar montos' : 'Modo discreto' }}</span>
+      </button>
 
       <!-- Dashboard -->
       <router-link to="/" class="nav-item mobile-visible">
@@ -78,6 +87,24 @@
       <router-link to="/budgets" class="nav-item">
         <i class="fa-solid fa-chart-pie nav-icon"></i>
         <span>Presupuestos</span>
+      </router-link>
+
+      <!-- Gastos fijos (Solo Desktop) -->
+      <router-link to="/recurring" class="nav-item">
+        <i class="fa-solid fa-calendar-check nav-icon"></i>
+        <span>Gastos fijos</span>
+      </router-link>
+
+      <!-- Logros (Solo Desktop) -->
+      <router-link to="/achievements" class="nav-item">
+        <i class="fa-solid fa-medal nav-icon"></i>
+        <span>Logros</span>
+      </router-link>
+
+      <!-- Vacas entre amigos (Solo Desktop) -->
+      <router-link to="/vacas" class="nav-item">
+        <i class="fa-solid fa-people-group nav-icon"></i>
+        <span>Vacas</span>
       </router-link>
 
       <!-- Préstamos (Solo Desktop) -->
@@ -141,6 +168,12 @@
             <span>Escanear Recibo (IA)</span>
           </button>
 
+          <!-- Registro rápido por texto -->
+          <button class="sheet-btn quick" @click="triggerQuickAction('quick')">
+            <div class="btn-icon-circle"><i class="fa-solid fa-bolt"></i></div>
+            <span>Registro rápido (texto)</span>
+          </button>
+
           <!-- 3º: Ingreso -->
           <button class="sheet-btn income" @click="triggerQuickAction('income')">
             <div class="btn-icon-circle"><i class="fa-solid fa-plus"></i></div>
@@ -182,6 +215,30 @@
               <i class="fa-solid fa-chart-pie"></i>
             </span>
             <span>Presupuestos</span>
+            <i class="fa-solid fa-chevron-right arrow-icon"></i>
+          </router-link>
+
+          <router-link to="/recurring" class="settings-menu-item" @click="showMobileSettings = false">
+            <span class="item-icon" style="background:#0ea5e9;">
+              <i class="fa-solid fa-calendar-check"></i>
+            </span>
+            <span>Gastos fijos</span>
+            <i class="fa-solid fa-chevron-right arrow-icon"></i>
+          </router-link>
+
+          <router-link to="/achievements" class="settings-menu-item" @click="showMobileSettings = false">
+            <span class="item-icon" style="background:#eab308;">
+              <i class="fa-solid fa-medal"></i>
+            </span>
+            <span>Logros y retos</span>
+            <i class="fa-solid fa-chevron-right arrow-icon"></i>
+          </router-link>
+
+          <router-link to="/vacas" class="settings-menu-item" @click="showMobileSettings = false">
+            <span class="item-icon" style="background:#ec4899;">
+              <i class="fa-solid fa-people-group"></i>
+            </span>
+            <span>Vacas con amigos</span>
             <i class="fa-solid fa-chevron-right arrow-icon"></i>
           </router-link>
 
@@ -248,6 +305,24 @@
 
     <!-- Contenido principal -->
     <main class="content-wrapper">
+      <!-- Estado sin conexión: qué se está viendo y qué falta por enviar -->
+      <div v-if="isAuthenticated && (!offline.online || offline.pending > 0 || offline.syncing)" class="offline-banner" :class="{ syncing: offline.online }" role="status">
+        <i class="fa-solid" :class="offline.online ? 'fa-rotate fa-spin' : 'fa-wifi'"></i>
+        <span v-if="!offline.online">
+          Sin conexión{{ offline.servingCache ? ' · ves tus últimos datos guardados' : '' }}.
+          <template v-if="offline.pending"> {{ offline.pending }} {{ offline.pending === 1 ? 'movimiento espera' : 'movimientos esperan' }} para enviarse.</template>
+          <template v-else> Puedes seguir anotando gastos e ingresos.</template>
+        </span>
+        <span v-else>Enviando {{ offline.pending }} {{ offline.pending === 1 ? 'movimiento guardado' : 'movimientos guardados' }} sin conexión...</span>
+      </div>
+      <div v-if="isAuthenticated && syncNotice" class="offline-banner done" role="status" @click="syncNotice = ''">
+        <i class="fa-solid fa-circle-check"></i><span>{{ syncNotice }}</span>
+      </div>
+      <div v-if="isAuthenticated && offline.failed.length" class="offline-banner failed" role="alert">
+        <i class="fa-solid fa-triangle-exclamation"></i>
+        <span>No se pudo registrar: {{ offline.failed.map(f => f.desc + ' — ' + f.reason).join('; ') }}</span>
+        <button class="offline-close" @click="offline.failed.splice(0)">&times;</button>
+      </div>
       <router-view v-slot="{ Component }">
         <transition name="fade" mode="out-in">
           <component :is="Component" @auth-change="checkAuth" />
@@ -260,6 +335,8 @@
 <script>
 import { ref, onMounted, watch } from 'vue'
 import { getActiveProvider } from './utils/aiProvider.js'
+import { privacyMode, togglePrivacyMode } from './utils/money.js'
+import { offlineState, offlineFetch, startOfflineSync, flushQueue, cacheClear } from './utils/offline.js'
 import { useRouter, useRoute } from 'vue-router'
 
 export default {
@@ -319,6 +396,8 @@ export default {
     }
 
     const logout = () => {
+      // La copia sin conexión es de esta cuenta: no se deja en el dispositivo.
+      cacheClear()
       window._sessionExpiredHandled = false
       localStorage.removeItem('token')
       localStorage.removeItem('user')
@@ -396,7 +475,10 @@ export default {
           }
         }
 
-        return originalFetch(url, options).then(response => {
+        // Las peticiones a nuestro backend pasan por la capa sin conexión
+        // (copia de lecturas y cola de movimientos nuevos).
+        const doFetch = isOwnBackend ? offlineFetch(originalFetch, url, options) : originalFetch(url, options)
+        return doFetch.then(response => {
           if (isOwnBackend) {
             // El backend renueva el token cuando le queda poca vida: si viene
             // uno nuevo, se guarda para que la sesión no caduque estando activo.
@@ -419,7 +501,21 @@ export default {
         })
       }
       window._fetchPatched = true
+      startOfflineSync(originalFetch)
+      window._rawFetch = originalFetch
     }
+
+    const offline = offlineState
+    const syncNotice = ref('')
+    let syncNoticeTimer = null
+    window.addEventListener('abaco-synced', (e) => {
+      const n = e.detail?.sent || 0
+      syncNotice.value = n === 1 ? 'Se envió el movimiento que guardaste sin conexión.' : `Se enviaron ${n} movimientos que guardaste sin conexión.`
+      clearTimeout(syncNoticeTimer)
+      syncNoticeTimer = setTimeout(() => { syncNotice.value = '' }, 6000)
+    })
+    // Al entrar con otra cuenta se revisa si esa cuenta tiene pendientes.
+    window.addEventListener('user-updated', () => flushQueue(window._rawFetch || window.fetch).catch(() => {}))
 
     const activeWorkspace = ref(localStorage.getItem('active_workspace') || 'personal')
     const businessName = ref('')
@@ -462,6 +558,8 @@ export default {
     })
 
     return {
+      offline,
+      syncNotice,
       activeWorkspace,
       businessName,
       toggleWorkspace,
@@ -477,13 +575,19 @@ export default {
       showQuickActions,
       showMobileSettings,
       sheetMaxHeight,
-      triggerQuickAction
+      triggerQuickAction,
+      privacyMode,
+      togglePrivacyMode
     }
   }
 }
 </script>
 
 <style>
+/* Botón de modo discreto en la barra lateral: luce como un enlace más */
+.privacy-toggle {
+  text-align: left;
+}
 /* Botón de Tema Flotante (Apple HIG) */
 .theme-toggle-floating {
   position: fixed;
@@ -775,4 +879,18 @@ body.light-theme .logout-color { background: #ff3b30; }
 
 <style>
 /* Estilos globales importados en main.css */
+.offline-banner {
+  display: flex; align-items: center; gap: 10px; margin: 0 0 14px; padding: 10px 14px;
+  border-radius: 12px; font-size: 13px; line-height: 1.35;
+  background: rgba(234, 179, 8, 0.12); border: 1px solid rgba(234, 179, 8, 0.35); color: var(--text-primary);
+}
+.offline-banner i { color: #eab308; flex-shrink: 0; }
+.offline-banner.syncing { background: rgba(59, 130, 246, 0.12); border-color: rgba(59, 130, 246, 0.35); }
+.offline-banner.syncing i { color: #3b82f6; }
+.offline-banner.done { background: rgba(16, 185, 129, 0.12); border-color: rgba(16, 185, 129, 0.35); cursor: pointer; }
+.offline-banner.done i { color: #10b981; }
+.offline-banner.failed { background: rgba(239, 68, 68, 0.12); border-color: rgba(239, 68, 68, 0.35); }
+.offline-banner.failed i { color: #ef4444; }
+.offline-banner span { flex: 1; }
+.offline-close { background: none; border: none; color: var(--text-secondary); font-size: 18px; cursor: pointer; }
 </style>

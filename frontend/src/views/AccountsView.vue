@@ -66,7 +66,7 @@
               </div>
               <div class="detail-row">
                 <span>Cupo Disp.:</span>
-                <span class="detail-val">{{ formatCurrency(acc.credit_limit + parseFloat(acc.balance)) }}</span>
+                <span class="detail-val">{{ formatCurrency(parseFloat(acc.credit_limit || 0) + parseFloat(acc.balance || 0)) }}</span>
               </div>
               <div class="detail-row info-dates">
                 <span>Corte: Día {{ acc.billing_day }}</span>
@@ -94,6 +94,40 @@
                 <i class="fa-solid fa-sparkles"></i> Asesor IA Préstamo
               </button>
             </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Compras a cuotas (utils/installments.js) -->
+    <div v-if="installmentPlans.length" class="section-container">
+      <h2 class="section-title">Compras a cuotas</h2>
+      <div class="glass-card installments-summary">
+        <div>
+          <span class="inst-label">Pagas al mes en cuotas</span>
+          <strong>{{ formatCurrency(installmentsMonthly) }}</strong>
+        </div>
+        <div>
+          <span class="inst-label">Te falta pagar en total</span>
+          <strong class="amount-negative">{{ formatCurrency(installmentsRemaining) }}</strong>
+        </div>
+      </div>
+      <div class="installments-list">
+        <div v-for="p in installmentPlans" :key="p.id" class="glass-card installment-card" :class="{ done: p.done }">
+          <div class="inst-head">
+            <div>
+              <strong>{{ p.description || 'Compra a cuotas' }}</strong>
+              <span class="inst-meta">{{ p.account_name }} · {{ formatDate(p.date) }} · total {{ formatCurrency(p.amount) }}</span>
+            </div>
+            <strong>{{ formatCurrency(p.monthly) }}<small>/mes</small></strong>
+          </div>
+          <div class="progress-bar-bg">
+            <div class="progress-bar-fill" :style="{ width: p.progress + '%', backgroundColor: p.done ? 'var(--color-success)' : 'var(--color-primary)' }"></div>
+          </div>
+          <div class="inst-foot">
+            <span>{{ p.billed }} de {{ p.total }} cuotas</span>
+            <span v-if="p.done" class="amount-positive">¡Terminada!</span>
+            <span v-else>Faltan {{ p.remainingCount }} · {{ formatCurrency(p.remainingAmount) }}</span>
           </div>
         </div>
       </div>
@@ -142,6 +176,21 @@
             <div class="goal-footer">
               <span class="percent-label">{{ getPercentage(goal) }}% completado</span>
               <span class="date-label" v-if="goal.target_date">Meta: {{ formatDate(goal.target_date) }}</span>
+            </div>
+
+            <!-- Ritmo sugerido para llegar a tiempo (utils/savingsPlan.js) -->
+            <div v-if="goalPlan(goal)" class="goal-plan">
+              <template v-if="goalPlan(goal).done">
+                <i class="fa-solid fa-trophy"></i> ¡Meta cumplida!
+              </template>
+              <template v-else-if="goalPlan(goal).overdue">
+                <i class="fa-solid fa-clock"></i> La fecha ya pasó: te faltan {{ formatCurrency(goalPlan(goal).remaining) }}. Ajusta la fecha para recalcular.
+              </template>
+              <template v-else>
+                <i class="fa-solid fa-calendar-day"></i>
+                Ahorra <strong>{{ formatCurrency(goalPlan(goal).perDay) }}</strong> al día
+                ({{ formatCurrency(goalPlan(goal).perWeek) }} a la semana) durante {{ goalPlan(goal).daysLeft }} días.
+              </template>
             </div>
           </div>
 
@@ -361,6 +410,9 @@
 <script>
 import { ref, onMounted, computed } from 'vue'
 import { API_BASE } from '../config.js'
+import { formatMoney } from '../utils/money.js'
+import { installmentPlan } from '../utils/installments.js'
+import { savingsPlan } from '../utils/savingsPlan.js'
 
 export default {
   name: 'AccountsView',
@@ -762,26 +814,7 @@ Dame un análisis financiero y 3 o 4 consejos específicos sobre cómo puedo pag
       }
     }
 
-    const formatCurrency = (val) => {
-      let currencyCode = 'COP'
-      try {
-        const user = JSON.parse(localStorage.getItem('user'))
-        if (user && user.currency) {
-          currencyCode = user.currency
-        }
-      } catch (e) {}
-
-      const locale = currencyCode === 'COP' ? 'es-CO' : (currencyCode === 'MXN' ? 'es-MX' : (currencyCode === 'USD' ? 'en-US' : 'de-DE'))
-      const absVal = Math.abs(val)
-      const formatted = new Intl.NumberFormat(locale, {
-        style: 'currency',
-        currency: currencyCode,
-        minimumFractionDigits: currencyCode === 'USD' || currencyCode === 'EUR' ? 2 : 0,
-        maximumFractionDigits: currencyCode === 'USD' || currencyCode === 'EUR' ? 2 : 0
-      }).format(absVal)
-      
-      return val < 0 ? `-${formatted}` : formatted
-    }
+    const formatCurrency = (val) => formatMoney(val, { signed: true })
 
     const formatDate = (dateStr) => {
       const options = { year: 'numeric', month: 'long', day: 'numeric' }
@@ -794,9 +827,36 @@ Dame un análisis financiero y 3 o 4 consejos específicos sobre cómo puedo pag
       return Math.min(Math.round(percent), 100)
     }
 
+    // Compras diferidas a cuotas en tarjetas de crédito
+    const installmentTx = ref([])
+    const fetchInstallments = async () => {
+      try {
+        const response = await fetch(`${API_BASE}/transactions.php?installments=1&limit=500`, {
+          headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
+        })
+        if (response.ok) installmentTx.value = await response.json()
+      } catch (err) {
+        console.error('Error al cargar compras a cuotas:', err)
+      }
+    }
+    const installmentPlans = computed(() => {
+      const byId = Object.fromEntries(accounts.value.map(a => [a.id, a]))
+      return installmentTx.value
+        .map(tx => ({ ...tx, ...installmentPlan(tx, new Date(), byId[tx.account_id]?.billing_day) }))
+        // Las terminadas hace rato no estorban: de las pagadas solo se
+        // muestran las que acabaron hace un mes o menos.
+        .filter(p => !p.done || (Date.now() - new Date(p.date + 'T00:00:00')) <= (p.total + 1) * 31 * 864e5)
+        .sort((a, b) => Number(a.done) - Number(b.done) || b.remainingAmount - a.remainingAmount)
+    })
+    const installmentsMonthly = computed(() => installmentPlans.value.filter(p => !p.done).reduce((s, p) => s + p.monthly, 0))
+    const installmentsRemaining = computed(() => installmentPlans.value.reduce((s, p) => s + p.remainingAmount, 0))
+
+    const goalPlan = (goal) => savingsPlan(goal)
+
     onMounted(() => {
       fetchAccounts()
       fetchGoals()
+      fetchInstallments()
     })
 
     return {
@@ -830,6 +890,10 @@ Dame un análisis financiero y 3 o 4 consejos específicos sobre cómo puedo pag
       formatCurrency,
       formatDate,
       getPercentage,
+      installmentPlans,
+      installmentsMonthly,
+      installmentsRemaining,
+      goalPlan,
       // Nuevos retornos de Préstamo por Pagar
       showLoanIAModal,
       selectedLoanForAI,
@@ -844,6 +908,33 @@ Dame un análisis financiero y 3 o 4 consejos específicos sobre cómo puedo pag
 </script>
 
 <style scoped>
+.installments-summary {
+  display: flex;
+  gap: 20px;
+  flex-wrap: wrap;
+  padding: 16px 18px;
+}
+.installments-summary > div { display: flex; flex-direction: column; flex: 1 1 140px; }
+.installments-summary strong { font-size: 20px; }
+.inst-label { font-size: 11px; color: var(--text-secondary); font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; }
+.installments-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.installment-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.installment-card.done { opacity: 0.6; }
+.inst-head { display: flex; justify-content: space-between; gap: 10px; }
+.inst-head > div { display: flex; flex-direction: column; min-width: 0; }
+.inst-head small { font-size: 11px; color: var(--text-muted); font-weight: 500; }
+.inst-meta { font-size: 12px; color: var(--text-muted); }
+.inst-foot { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-secondary); }
+.goal-plan {
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  background: var(--accent-soft);
+  border-radius: 8px;
+  padding: 8px 10px;
+  line-height: 1.45;
+}
+.goal-plan i { color: var(--color-primary); margin-right: 4px; }
 .accounts-container {
   display: flex;
   flex-direction: column;

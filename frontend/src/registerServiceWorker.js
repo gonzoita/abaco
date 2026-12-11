@@ -1,24 +1,10 @@
-// C:\laragon\www\control-finanzas\frontend\src\registerServiceWorker.js
-
-// Desregistrar Service Worker y limpiar cachés para forzar actualización inmediata
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.getRegistrations().then((registrations) => {
-    for (let registration of registrations) {
-      registration.unregister().then((success) => {
-        if (success) {
-          console.log('Service Worker desregistrado para forzar actualización.');
-        }
-      });
-    }
-  });
-}
-
-if ('caches' in window) {
-  caches.keys().then((names) => {
-    for (let name of names) {
-      caches.delete(name).then(() => {
-        console.log('Caché eliminada:', name);
-      });
-    }
-  });
+// Registra el service worker que permite abrir Ábaco sin conexión
+// (public/sw.js). En desarrollo (vite dev) no se registra para no
+// interferir con la recarga en caliente.
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch((err) => {
+      console.warn('No se pudo activar el modo sin conexión:', err)
+    })
+  })
 }

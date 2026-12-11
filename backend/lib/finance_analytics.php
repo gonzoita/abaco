@@ -761,3 +761,140 @@ function fa_context_to_text(array $ctx) {
 
     return implode("\n", $L);
 }
+
+// ---------------------------------------------------------------------------
+// Análisis de gastos para Reportes: por cuenta/tarjeta (la "forma de pago"),
+// por categoría contra el mes anterior, y gastos hormiga.
+// ---------------------------------------------------------------------------
+
+/** Variación porcentual redondeada; null si no hay base para comparar. */
+function fa_pct_change($current, $previous) {
+    if ($previous <= 0) {
+        return null;
+    }
+    return round((($current - $previous) / $previous) * 100);
+}
+
+/**
+ * Gastos individuales del mes (sin abonos a metas, sin movimientos de
+ * préstamos y sin el 4x1000 automático), para el detector de hormigas.
+ */
+function fa_month_expense_rows($db, $userId, $workspace, $year, $month) {
+    [$start, $end] = fa_month_range($year, $month);
+    $ws = fa_ws_clause('t.workspace', $workspace);
+    $stmt = $db->prepare("
+        SELECT t.amount, t.description, t.account_id, a.name AS account_name, a.type AS account_type
+        FROM transactions t
+        LEFT JOIN accounts a ON a.id = t.account_id
+        WHERE t.user_id = ? AND {$ws} AND t.type = 'egreso' AND t.date >= ? AND t.date <= ?
+          AND " . loans_cash_exclusion_sql('t.description') . "
+          AND COALESCE(t.description, '') NOT LIKE ?
+    ");
+    $stmt->execute([$userId, $start, $end, FA_GOAL_CONTRIBUTION_PREFIX . '%']);
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/**
+ * Gastos hormiga: compras pequeñas (hasta 2% del gasto del mes, como mínimo
+ * 1 unidad) agrupadas por descripción. Solo cuentan los grupos que se
+ * repiten 3 o más veces: un café suelto no es hormiga, diez sí.
+ */
+function fa_small_expenses(array $rows, $monthExpense) {
+    $threshold = max(1, $monthExpense * 0.02);
+    $groups = [];
+    foreach ($rows as $r) {
+        $desc = trim((string) $r['description']);
+        $amount = floatval($r['amount']);
+        if ($amount <= 0 || $amount > $threshold || stripos($desc, 'GMF 4x1000') === 0) {
+            continue;
+        }
+        $key = mb_strtolower($desc !== '' ? $desc : 'Sin descripción');
+        if (!isset($groups[$key])) {
+            $groups[$key] = ['name' => $desc !== '' ? $desc : 'Sin descripción', 'count' => 0, 'total' => 0.0];
+        }
+        $groups[$key]['count']++;
+        $groups[$key]['total'] += $amount;
+    }
+    $items = array_values(array_filter($groups, fn($g) => $g['count'] >= 3));
+    usort($items, fn($a, $b) => $b['total'] <=> $a['total']);
+    $total = array_sum(array_column($items, 'total'));
+    return [
+        'threshold' => round($threshold, 2),
+        'total' => round($total, 2),
+        'share' => $monthExpense > 0 ? (int) round($total / $monthExpense * 100) : 0,
+        'items' => array_slice($items, 0, 8),
+    ];
+}
+
+function fa_spending_breakdown($db, $userId, $workspace, $year, $month) {
+    [$py, $pm] = fa_shift_month($year, $month, -1);
+    $cur = fa_month_activity($db, $userId, $workspace, $year, $month);
+    $prev = fa_month_activity($db, $userId, $workspace, $py, $pm);
+
+    // Por categoría, este mes contra el anterior
+    $cats = [];
+    foreach ($cur['by_category'] as $id => $c) {
+        $cats[$id] = ['category_id' => $id ?: null, 'name' => $c['name'], 'current' => round($c['amount'], 2), 'previous' => 0.0];
+    }
+    foreach ($prev['by_category'] as $id => $c) {
+        if (!isset($cats[$id])) {
+            $cats[$id] = ['category_id' => $id ?: null, 'name' => $c['name'], 'current' => 0.0, 'previous' => 0.0];
+        }
+        $cats[$id]['previous'] = round($c['amount'], 2);
+    }
+    foreach ($cats as &$c) {
+        $c['change_pct'] = fa_pct_change($c['current'], $c['previous']);
+        $c['diff'] = round($c['current'] - $c['previous'], 2);
+    }
+    unset($c);
+    $cats = array_values($cats);
+    usort($cats, fn($a, $b) => $b['current'] <=> $a['current']);
+
+    // Por cuenta / tarjeta (la forma de pago)
+    $rows = fa_month_expense_rows($db, $userId, $workspace, $year, $month);
+    $accounts = [];
+    foreach ($rows as $r) {
+        $id = intval($r['account_id']);
+        if (!isset($accounts[$id])) {
+            $accounts[$id] = [
+                'account_id' => $id,
+                'name' => $r['account_name'] ?: 'Cuenta eliminada',
+                'type' => $r['account_type'] ?: 'otro',
+                'total' => 0.0,
+                'count' => 0,
+            ];
+        }
+        $accounts[$id]['total'] += floatval($r['amount']);
+        $accounts[$id]['count']++;
+    }
+    $accounts = array_values($accounts);
+    usort($accounts, fn($a, $b) => $b['total'] <=> $a['total']);
+    foreach ($accounts as &$a) {
+        $a['total'] = round($a['total'], 2);
+    }
+    unset($a);
+
+    // Agrupado por tipo: efectivo, débito/banco, tarjeta de crédito...
+    $byType = [];
+    foreach ($accounts as $a) {
+        $byType[$a['type']] = ($byType[$a['type']] ?? 0) + $a['total'];
+    }
+    arsort($byType);
+
+    return [
+        'period' => ['year' => $year, 'month' => $month, 'label' => fa_month_label($year, $month)],
+        'previous_period' => ['year' => $py, 'month' => $pm, 'label' => fa_month_label($py, $pm)],
+        'totals' => [
+            'expense' => round($cur['expense'], 2),
+            'income' => round($cur['income'], 2),
+            'previous_expense' => round($prev['expense'], 2),
+            'previous_income' => round($prev['income'], 2),
+            'expense_change_pct' => fa_pct_change($cur['expense'], $prev['expense']),
+            'income_change_pct' => fa_pct_change($cur['income'], $prev['income']),
+        ],
+        'by_category' => $cats,
+        'by_account' => $accounts,
+        'by_account_type' => array_map(fn($t, $v) => ['type' => $t, 'total' => round($v, 2)], array_keys($byType), array_values($byType)),
+        'small_expenses' => fa_small_expenses($rows, $cur['expense']),
+    ];
+}
