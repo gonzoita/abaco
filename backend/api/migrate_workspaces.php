@@ -335,6 +335,20 @@ try {
         mark_migration_done($db, 'recurrences_v2');
     }
 
+    // Insignias ganadas (achievements.php): una vez ganada no se pierde.
+    if (!migration_done($db, 'user_badges_v1')) {
+        $db->exec("CREATE TABLE IF NOT EXISTS user_badges (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id INT NOT NULL,
+            workspace VARCHAR(20) NOT NULL DEFAULT 'personal',
+            badge_id VARCHAR(40) NOT NULL,
+            earned_at DATE NOT NULL,
+            UNIQUE KEY uq_user_badge (user_id, workspace, badge_id)
+        ) ENGINE=InnoDB");
+        $migrated[] = "user_badges (tabla nueva)";
+        mark_migration_done($db, 'user_badges_v1');
+    }
+
     echo json_encode([
         "success" => true,
         "message" => "Migración de espacios de trabajo (workspaces) completada con éxito.",

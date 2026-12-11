@@ -49,6 +49,12 @@ const routes = [
     meta: { requiresAuth: true }
   },
   {
+    path: '/achievements',
+    name: 'achievements',
+    component: () => import('../views/AchievementsView.vue'),
+    meta: { requiresAuth: true }
+  },
+  {
     path: '/loans',
     name: 'loans',
     component: () => import('../views/LoansView.vue'),

@@ -95,6 +95,12 @@
         <span>Gastos fijos</span>
       </router-link>
 
+      <!-- Logros (Solo Desktop) -->
+      <router-link to="/achievements" class="nav-item">
+        <i class="fa-solid fa-medal nav-icon"></i>
+        <span>Logros</span>
+      </router-link>
+
       <!-- Préstamos (Solo Desktop) -->
       <router-link to="/loans" class="nav-item">
         <i class="fa-solid fa-hand-holding-dollar nav-icon"></i>
@@ -211,6 +217,14 @@
               <i class="fa-solid fa-calendar-check"></i>
             </span>
             <span>Gastos fijos</span>
+            <i class="fa-solid fa-chevron-right arrow-icon"></i>
+          </router-link>
+
+          <router-link to="/achievements" class="settings-menu-item" @click="showMobileSettings = false">
+            <span class="item-icon" style="background:#eab308;">
+              <i class="fa-solid fa-medal"></i>
+            </span>
+            <span>Logros y retos</span>
             <i class="fa-solid fa-chevron-right arrow-icon"></i>
           </router-link>
 

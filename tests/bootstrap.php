@@ -20,3 +20,4 @@ require_once __DIR__ . '/../backend/lib/backup_logic.php';
 require_once __DIR__ . '/../backend/lib/finance_analytics.php';
 require_once __DIR__ . '/../backend/lib/loans_cash.php';
 require_once __DIR__ . '/../backend/lib/recurrences_logic.php';
+require_once __DIR__ . '/../backend/lib/achievements.php';

@@ -41,6 +41,18 @@
       <button type="submit" class="btn-primary" :disabled="!quickEntryText.trim()">Registrar</button>
     </form>
 
+    <!-- Racha y retos (AchievementsView) -->
+    <router-link v-if="achievements" to="/achievements" class="glass-card streak-chip">
+      <span class="streak-chip-flame" :class="{ cold: achievements.streak.current === 0 }"><i class="fa-solid fa-fire"></i></span>
+      <span class="streak-chip-text">
+        <strong>{{ achievements.streak.current }} {{ achievements.streak.current === 1 ? 'día' : 'días' }} de racha</strong>
+        <small v-if="achievements.new_badges.length">¡Ganaste {{ achievements.new_badges.length === 1 ? 'una insignia nueva' : achievements.new_badges.length + ' insignias nuevas' }}!</small>
+        <small v-else-if="achievements.streak.current > 0 && !achievements.streak.logged_today">Registra algo hoy para no perderla</small>
+        <small v-else>{{ achievements.challenges_done }} de {{ achievements.challenges.length }} retos del mes logrados</small>
+      </span>
+      <i class="fa-solid fa-chevron-right streak-chip-arrow"></i>
+    </router-link>
+
     <!-- Mientras carga por primera vez, mostrar un indicador en vez de "$0"
          (antes se veían montos en cero por un instante hasta que llegaban
          los datos reales, y en un pico de carga del hosting ese instante
@@ -1200,6 +1212,7 @@ export default {
 
         closeModal()
         await fetchData() // Recargar datos de saldos y transacciones
+        fetchAchievements() // la racha y los retos cambian al registrar
       } catch (err) {
         modalError.value = err.message
       } finally {
@@ -1444,15 +1457,28 @@ export default {
       }
     })
 
+    // Racha y retos: carga aparte para no frenar el resto del Dashboard.
+    const achievements = ref(null)
+    const fetchAchievements = async () => {
+      try {
+        const res = await fetch(`${API_BASE}/achievements.php`, { headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` } })
+        achievements.value = res.ok ? await res.json() : null
+      } catch (e) {
+        achievements.value = null
+      }
+    }
+
     const handleWorkspaceChanged = () => {
       updateWorkspaceInfo()
       fetchData()
+      fetchAchievements()
     }
 
     onMounted(() => {
       checkUser()
       updateWorkspaceInfo()
       fetchData()
+      fetchAchievements()
       window.addEventListener('workspace-changed', handleWorkspaceChanged)
       window.addEventListener('user-updated', updateWorkspaceInfo)
       // Ejecutar acción de URL si existe después de cargar
@@ -1580,6 +1606,7 @@ export default {
       deleteTransaction,
       completeReminder,
       quickEntryText,
+      achievements,
       quickEntryInput,
       submitQuickEntry,
       handleReceiptScan,
@@ -1608,6 +1635,25 @@ export default {
 </script>
 
 <style scoped>
+.streak-chip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 18px;
+  text-decoration: none;
+  color: inherit;
+}
+.streak-chip-flame {
+  width: 34px; height: 34px; border-radius: 50%; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  color: #f97316; background: rgba(249, 115, 22, 0.14);
+}
+.streak-chip-flame.cold { color: var(--text-muted); background: rgba(127, 127, 127, 0.12); }
+.streak-chip-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.streak-chip-text strong { font-size: 13.5px; color: var(--text-primary); }
+.streak-chip-text small { font-size: 12px; color: var(--text-muted); }
+.streak-chip-arrow { color: var(--text-muted); font-size: 12px; }
 .quick-entry {
   display: flex;
   align-items: center;
