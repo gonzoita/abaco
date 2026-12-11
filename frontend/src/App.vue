@@ -101,6 +101,12 @@
         <span>Logros</span>
       </router-link>
 
+      <!-- Vacas entre amigos (Solo Desktop) -->
+      <router-link to="/vacas" class="nav-item">
+        <i class="fa-solid fa-people-group nav-icon"></i>
+        <span>Vacas</span>
+      </router-link>
+
       <!-- Préstamos (Solo Desktop) -->
       <router-link to="/loans" class="nav-item">
         <i class="fa-solid fa-hand-holding-dollar nav-icon"></i>
@@ -225,6 +231,14 @@
               <i class="fa-solid fa-medal"></i>
             </span>
             <span>Logros y retos</span>
+            <i class="fa-solid fa-chevron-right arrow-icon"></i>
+          </router-link>
+
+          <router-link to="/vacas" class="settings-menu-item" @click="showMobileSettings = false">
+            <span class="item-icon" style="background:#ec4899;">
+              <i class="fa-solid fa-people-group"></i>
+            </span>
+            <span>Vacas con amigos</span>
             <i class="fa-solid fa-chevron-right arrow-icon"></i>
           </router-link>
 

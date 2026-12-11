@@ -55,6 +55,24 @@ const routes = [
     meta: { requiresAuth: true }
   },
   {
+    path: '/vacas',
+    name: 'vacas',
+    component: () => import('../views/VacasView.vue'),
+    meta: { requiresAuth: true }
+  },
+  {
+    path: '/vacas/unirse/:code',
+    name: 'vaca-join',
+    component: () => import('../views/VacasView.vue'),
+    meta: { requiresAuth: true }
+  },
+  {
+    path: '/vacas/:id(\\d+)',
+    name: 'vaca-detail',
+    component: () => import('../views/VacaDetailView.vue'),
+    meta: { requiresAuth: true }
+  },
+  {
     path: '/loans',
     name: 'loans',
     component: () => import('../views/LoansView.vue'),
@@ -110,7 +128,9 @@ router.beforeEach((to, from, next) => {
   const user = JSON.parse(localStorage.getItem('user') || '{}')
   
   if (to.meta.requiresAuth && !token) {
-    next({ name: 'login' })
+    // Recordar a dónde iba (p. ej. un enlace de invitación a una vaca) para
+    // volver ahí después de iniciar sesión.
+    next(to.fullPath && to.fullPath !== '/' ? { name: 'login', query: { redirect: to.fullPath } } : { name: 'login' })
   } else if (to.meta.requiresAdmin && user.role !== 'admin') {
     next({ name: 'dashboard' })
   } else if ((to.name === 'login' || to.name === 'register') && token) {

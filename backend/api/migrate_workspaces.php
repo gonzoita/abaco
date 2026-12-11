@@ -349,6 +349,58 @@ try {
         mark_migration_done($db, 'user_badges_v1');
     }
 
+    // Vacas entre amigos (lib/vacas.php): grupos compartidos entre cuentas.
+    if (!migration_done($db, 'vacas_v1')) {
+        $db->exec("CREATE TABLE IF NOT EXISTS vacas (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            name VARCHAR(80) NOT NULL,
+            code VARCHAR(12) NOT NULL,
+            created_by INT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_vaca_code (code)
+        ) ENGINE=InnoDB");
+        $db->exec("CREATE TABLE IF NOT EXISTS vaca_members (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            vaca_id INT NOT NULL,
+            user_id INT NULL,
+            display_name VARCHAR(60) NOT NULL,
+            joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_vaca_user (vaca_id, user_id),
+            KEY idx_vaca_member_user (user_id)
+        ) ENGINE=InnoDB");
+        $db->exec("CREATE TABLE IF NOT EXISTS vaca_expenses (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            vaca_id INT NOT NULL,
+            paid_by_member_id INT NOT NULL,
+            amount DECIMAL(15, 2) NOT NULL,
+            description VARCHAR(120) NOT NULL,
+            date DATE NOT NULL,
+            created_by INT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            KEY idx_vaca_exp (vaca_id, date)
+        ) ENGINE=InnoDB");
+        $db->exec("CREATE TABLE IF NOT EXISTS vaca_expense_shares (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            expense_id INT NOT NULL,
+            member_id INT NOT NULL,
+            amount DECIMAL(15, 2) NOT NULL,
+            KEY idx_vaca_share_exp (expense_id)
+        ) ENGINE=InnoDB");
+        $db->exec("CREATE TABLE IF NOT EXISTS vaca_settlements (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            vaca_id INT NOT NULL,
+            from_member_id INT NOT NULL,
+            to_member_id INT NOT NULL,
+            amount DECIMAL(15, 2) NOT NULL,
+            date DATE NOT NULL,
+            created_by INT NOT NULL,
+            KEY idx_vaca_settle (vaca_id)
+        ) ENGINE=InnoDB");
+        $migrated[] = "vacas (tablas nuevas)";
+        mark_migration_done($db, 'vacas_v1');
+    }
+
     echo json_encode([
         "success" => true,
         "message" => "Migración de espacios de trabajo (workspaces) completada con éxito.",

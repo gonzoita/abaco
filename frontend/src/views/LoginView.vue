@@ -125,7 +125,10 @@ export default {
         window._sessionExpiredHandled = false
         
         emit('auth-change')
-        router.push('/')
+        // Volver a donde iba antes del login (solo rutas internas de la app).
+        const target = typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/') && !route.query.redirect.startsWith('//')
+          ? route.query.redirect : '/'
+        router.push(target)
       } catch (err) {
         googleError.value = err.message
       } finally {
