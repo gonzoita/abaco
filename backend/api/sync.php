@@ -8,6 +8,8 @@ require_once __DIR__ . '/auth_helper.php';
 require_once __DIR__ . '/../lib/workspace_data.php';
 require_once __DIR__ . '/../lib/recurrences_logic.php';
 require_once __DIR__ . '/../lib/local_sync.php';
+require_once __DIR__ . '/../lib/achievements.php';
+require_once __DIR__ . '/../lib/push.php';
 
 $userData = authenticate();
 $userId = $userData['user_id'];
@@ -31,6 +33,9 @@ try {
 
 try {
     echo json_encode(sync_snapshot($db, $userId, $workspace, $_GET['since'] ?? null), JSON_UNESCAPED_UNICODE);
+    // Sin cron en el hosting: las visitas a la app revisan (como mucho cada
+    // 30 min y después de responder) los avisos de pagos y de racha de todos.
+    push_defer(function () use ($db) { push_run_scheduled($db); });
 } catch (Throwable $e) {
     error_log("sync.php: " . $e->getMessage());
     http_response_code(500);

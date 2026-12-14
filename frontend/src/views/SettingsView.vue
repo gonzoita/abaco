@@ -243,6 +243,7 @@
     </div>
 
     <!-- Tercera Fila (Al Final): Respaldo y Zona de Peligro -->
+    <NotificationsCard />
     <LocalDataCard />
 
     <div class="glass-card tools-card" style="margin-bottom:24px;">
@@ -477,12 +478,13 @@ import { ref, computed, onMounted } from 'vue'
 import { API_BASE, GOOGLE_CLIENT_ID } from '../config.js'
 import { formatMoney } from '../utils/money.js'
 import LocalDataCard from '../components/LocalDataCard.vue'
+import NotificationsCard from '../components/NotificationsCard.vue'
 import { daysSince, isBackupStale, readLastBackup, recordBackup } from '../utils/backupReminder.js'
 import { PROVIDERS, detectProvider, getActiveProvider, getStoredKey, rememberKey, activateProvider, forgetKey, keyIsRejected } from '../utils/aiProvider.js'
 
 export default {
   name: 'SettingsView',
-  components: { LocalDataCard },
+  components: { LocalDataCard, NotificationsCard },
   setup() {
     const currentTheme = ref(localStorage.getItem('theme') || 'dark')
     // IA Personal: proveedor que se está viendo en la pantalla (aiProvider) y

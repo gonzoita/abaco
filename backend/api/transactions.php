@@ -6,6 +6,8 @@ require_once __DIR__ . '/auth_helper.php';
 require_once __DIR__ . '/../lib/workspace_data.php';
 require_once __DIR__ . '/../lib/recurrences_logic.php';
 require_once __DIR__ . '/../lib/client_refs.php';
+require_once __DIR__ . '/../lib/finance_analytics.php';
+require_once __DIR__ . '/../lib/push.php';
 
 function get_db_columns($db, $tableName) {
     static $colsCache = [];
@@ -311,6 +313,14 @@ if ($method === 'POST') {
             "message" => "Transacción agregada y saldos actualizados.",
             "transaction_id" => $newTransactionId
         ]);
+
+        // Aviso si este gasto hizo cruzar el 80 % o el 100 % del presupuesto
+        // (después de responder, para no demorar el registro).
+        if ($type === 'egreso') {
+            push_defer(function () use ($db, $userId, $workspace, $categoryId, $amount, $date) {
+                push_budget_after_expense($db, $userId, $workspace, $categoryId, $amount, $date);
+            });
+        }
 
     } catch (Throwable $e) {
         if ($db->inTransaction()) {

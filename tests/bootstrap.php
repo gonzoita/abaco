@@ -25,3 +25,4 @@ require_once __DIR__ . '/../backend/lib/vacas.php';
 require_once __DIR__ . '/../backend/lib/client_refs.php';
 require_once __DIR__ . '/../backend/lib/local_sync.php';
 require_once __DIR__ . '/../backend/lib/shopping.php';
+require_once __DIR__ . '/../backend/lib/push.php';

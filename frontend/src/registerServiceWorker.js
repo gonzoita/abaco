@@ -8,3 +8,14 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
     })
   })
 }
+
+// Una notificación tocada con la app ya abierta: el service worker pide ir a
+// la pantalla correspondiente (rutas con hash).
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    const msg = event.data || {}
+    if (msg.type === 'abaco-navigate' && typeof msg.path === 'string' && msg.path.startsWith('/')) {
+      window.location.hash = '#' + msg.path
+    }
+  })
+}

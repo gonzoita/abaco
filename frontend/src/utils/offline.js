@@ -30,7 +30,7 @@ export const offlineState = reactive({
 
 // ---------- Reglas (funciones puras, con pruebas) ----------
 
-const NEVER_CACHE = ['ai.php', 'auth.php', 'admin', 'deploy', 'backup', 'export', 'migrate', 'reset', 'sync.php']
+const NEVER_CACHE = ['ai.php', 'auth.php', 'admin', 'deploy', 'backup', 'export', 'migrate', 'reset', 'sync.php', 'push.php']
 
 export function isOwnBackend(url) {
   return typeof url === 'string' && (url.includes('/api/') || url.includes('.php'))

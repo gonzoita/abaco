@@ -126,3 +126,39 @@ self.addEventListener('fetch', (event) => {
       .catch(() => caches.match(request).then((hit) => hit || Response.error()))
   )
 })
+
+// --- Notificaciones push -------------------------------------------------
+// El servidor (backend/lib/push.php) manda {title, body, url, tag} cifrado.
+self.addEventListener('push', (event) => {
+  let data = {}
+  try { data = event.data ? event.data.json() : {} } catch (e) { data = { body: event.data && event.data.text() } }
+  const title = data.title || 'Ábaco'
+  event.waitUntil(self.registration.showNotification(title, {
+    body: data.body || '',
+    tag: data.tag || undefined,
+    renotify: !!data.tag,
+    icon: './icons/icon-192x192.jpg',
+    data: { url: data.url || '/' }
+  }))
+})
+
+// Al tocar la notificación: enfoca una pestaña abierta de Ábaco y la lleva a
+// la pantalla indicada, o abre una nueva.
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const path = (event.notification.data && event.notification.data.url) || '/'
+  const base = new URL('./', self.location.href)
+  // La app usa rutas con hash (#/vacas/3).
+  const target = base.href + '#' + (path.startsWith('/') ? path : '/' + path)
+  event.waitUntil((async () => {
+    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+    for (const c of all) {
+      if (c.url.startsWith(base.href)) {
+        await c.focus()
+        c.postMessage({ type: 'abaco-navigate', path })
+        return
+      }
+    }
+    await self.clients.openWindow(target)
+  })())
+})

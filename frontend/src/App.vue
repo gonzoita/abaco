@@ -351,6 +351,7 @@ import { ref, onMounted, watch } from 'vue'
 import { getActiveProvider } from './utils/aiProvider.js'
 import { privacyMode, togglePrivacyMode } from './utils/money.js'
 import { offlineState, offlineFetch, startOfflineSync, flushQueue, syncNow, cacheClear } from './utils/offline.js'
+import { unsubscribeOnLogout } from './utils/pushClient.js'
 import { API_BASE } from './config.js'
 import { useRouter, useRoute } from 'vue-router'
 
@@ -417,7 +418,9 @@ export default {
     }
 
     const logout = () => {
-      // La copia sin conexión es de esta cuenta: no se deja en el dispositivo.
+      // Los avisos y la copia sin conexión son de esta cuenta: no se dejan en
+      // el dispositivo. La baja de push sale antes de borrar el token.
+      unsubscribeOnLogout()
       cacheClear()
       window._sessionExpiredHandled = false
       localStorage.removeItem('token')

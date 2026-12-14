@@ -152,3 +152,13 @@ en el hosting, así que `deploy.php` usa `proc_open()`.
   navegador del usuario y viaja en una cabecera, nunca en la URL.
 - Los mensajes de commit y comentarios del código están en español,
   consistente con el resto del repo.
+- Sin conexión: `src/utils/offline.js` encola escrituras (idempotentes con
+  `X-Client-Ref` / tabla `client_refs`) y responde lecturas desde un espejo
+  local en IndexedDB (`localDb.js`, lógica pura en `localData.js`) que se
+  baja de `sync.php`. Lo pendiente se superpone al espejo, nunca lo modifica.
+- Notificaciones push: Web Push en PHP puro con OpenSSL
+  (`backend/lib/push.php`, VAPID + aes128gcm, sin dependencias de vendor). Los
+  envíos van con `push_defer()` después de responder; los avisos programados
+  (pagos, racha) se disparan desde `sync.php` cada 30 min como máximo, porque
+  el hosting no tiene cron (`push_cron.php` existe por si se agrega uno). Solo
+  se envía a servicios push conocidos (`push_endpoint_allowed`, anti-SSRF).

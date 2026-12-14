@@ -475,6 +475,41 @@ try {
         mark_migration_done($db, 'shopping_v1');
     }
 
+    // Notificaciones push (lib/push.php): claves VAPID, dispositivos
+    // suscritos, qué avisos quiere cada persona y registro anti-repetición.
+    if (!migration_done($db, 'push_v1')) {
+        $db->exec("CREATE TABLE IF NOT EXISTS push_config (
+            name VARCHAR(60) PRIMARY KEY,
+            value TEXT NOT NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $db->exec("CREATE TABLE IF NOT EXISTS push_subscriptions (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id INT NOT NULL,
+            endpoint TEXT NOT NULL,
+            endpoint_hash CHAR(64) NOT NULL,
+            p256dh VARCHAR(120) NOT NULL,
+            auth VARCHAR(60) NOT NULL,
+            user_agent VARCHAR(200) NULL,
+            created_at DATETIME NOT NULL,
+            last_used_at DATETIME NULL,
+            fail_count INT NOT NULL DEFAULT 0,
+            UNIQUE KEY uq_push_endpoint (endpoint_hash),
+            KEY idx_push_user (user_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $db->exec("CREATE TABLE IF NOT EXISTS push_prefs (
+            user_id INT PRIMARY KEY,
+            prefs TEXT NOT NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $db->exec("CREATE TABLE IF NOT EXISTS push_log (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id INT NOT NULL,
+            log_key VARCHAR(120) NOT NULL,
+            sent_at DATETIME NOT NULL,
+            UNIQUE KEY uq_push_log (user_id, log_key)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        mark_migration_done($db, 'push_v1');
+    }
+
     echo json_encode([
         "success" => true,
         "message" => "Migración de espacios de trabajo (workspaces) completada con éxito.",
