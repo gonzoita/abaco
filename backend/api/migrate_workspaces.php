@@ -415,6 +415,17 @@ try {
         mark_migration_done($db, 'client_refs_v1');
     }
 
+    // Fecha de última modificación de cada movimiento: la base de datos local
+    // del navegador baja solo lo que cambió (lib/local_sync.php).
+    if (!migration_done($db, 'transactions_updated_at_v1')) {
+        $cols = $db->query("SHOW COLUMNS FROM transactions LIKE 'updated_at'")->fetchAll();
+        if (empty($cols)) {
+            $db->exec("ALTER TABLE transactions ADD COLUMN updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP");
+            $db->exec("UPDATE transactions SET updated_at = created_at");
+        }
+        mark_migration_done($db, 'transactions_updated_at_v1');
+    }
+
     echo json_encode([
         "success" => true,
         "message" => "Migración de espacios de trabajo (workspaces) completada con éxito.",

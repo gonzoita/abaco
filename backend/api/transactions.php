@@ -337,7 +337,10 @@ if ($method === 'PUT') {
         $stmtOld->execute([$id, $userId]);
         $oldTx = $stmtOld->fetch();
         if (!$oldTx) {
-            throw new Exception("Transacción original no encontrada o sin permisos.");
+            $db->rollBack();
+            http_response_code(404);
+            echo json_encode(["error" => "Transacción original no encontrada o sin permisos."], JSON_UNESCAPED_UNICODE);
+            exit();
         }
 
         // Obtener datos de la cuenta origen original (SELECT * para tolerar columnas variables)
@@ -511,7 +514,12 @@ if ($method === 'DELETE') {
         $tx = $stmtTx->fetch();
 
         if (!$tx) {
-            throw new Exception("Transacción no encontrada o sin permisos.");
+            // 404 y no 500: un borrado repetido (p. ej. desde la cola sin
+            // conexión) sabe así que el movimiento ya no existe.
+            $db->rollBack();
+            http_response_code(404);
+            echo json_encode(["error" => "Transacción no encontrada o sin permisos."], JSON_UNESCAPED_UNICODE);
+            exit();
         }
 
         $amount = $tx['amount'];

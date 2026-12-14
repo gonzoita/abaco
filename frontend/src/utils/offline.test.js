@@ -13,6 +13,7 @@ describe('isCacheableGet', () => {
     expect(isCacheableGet(`${API}/auth.php`)).toBe(false)
     expect(isCacheableGet(`${API}/admin.php?x=1`)).toBe(false)
     expect(isCacheableGet(`${API}/backup.php`)).toBe(false)
+    expect(isCacheableGet(`${API}/sync.php?since=x`)).toBe(false)
   })
   it('solo GET y solo nuestro backend', () => {
     expect(isCacheableGet(`${API}/accounts.php`, 'POST')).toBe(false)
@@ -22,13 +23,21 @@ describe('isCacheableGet', () => {
 
 describe('isQueueableWrite', () => {
   const body = JSON.stringify({ amount: 1000 })
-  it('pone en cola la creación de movimientos', () => {
+  it('pone en cola crear, editar y borrar movimientos', () => {
     expect(isQueueableWrite(`${API}/transactions.php?workspace=personal`, 'POST', body)).toBe(true)
+    expect(isQueueableWrite(`${API}/transactions.php?id=4&workspace=personal`, 'PUT', body)).toBe(true)
+    expect(isQueueableWrite(`${API}/transactions.php?id=4&workspace=personal`, 'DELETE')).toBe(true)
+    expect(isQueueableWrite(`${API}/transactions.php?id=-171000&workspace=personal`, 'DELETE')).toBe(true)
   })
-  it('no pone en cola ediciones, borrados ni otros recursos', () => {
-    expect(isQueueableWrite(`${API}/transactions.php?id=4&workspace=personal`, 'PUT', body)).toBe(false)
+  it('pone en cola la lista de compras', () => {
+    expect(isQueueableWrite(`${API}/shopping.php?workspace=personal`, 'POST', body)).toBe(true)
+    expect(isQueueableWrite(`${API}/shopping.php?item=abc`, 'DELETE')).toBe(true)
+  })
+  it('no pone en cola otros recursos ni casos raros', () => {
     expect(isQueueableWrite(`${API}/transactions.php?id=4`, 'POST', body)).toBe(false)
-    expect(isQueueableWrite(`${API}/transactions.php?id=4`, 'DELETE', body)).toBe(false)
+    expect(isQueueableWrite(`${API}/transactions.php`, 'PUT', body)).toBe(false)
+    expect(isQueueableWrite(`${API}/transactions.php`, 'DELETE')).toBe(false)
+    expect(isQueueableWrite(`${API}/transactions.php?action=import`, 'POST', body)).toBe(false)
     expect(isQueueableWrite(`${API}/accounts.php`, 'POST', body)).toBe(false)
     expect(isQueueableWrite(`${API}/recurring_transactions.php`, 'POST', body)).toBe(false)
   })
@@ -55,6 +64,9 @@ describe('classifySyncResult', () => {
     expect(classifySyncResult(400)).toBe('reject')
     expect(classifySyncResult(500)).toBe('retry')
     expect(classifySyncResult(503)).toBe('retry')
+    // Borrar algo que ya no existe es haberlo logrado; editarlo, no.
+    expect(classifySyncResult(404, 'DELETE')).toBe('done')
+    expect(classifySyncResult(404, 'PUT')).toBe('reject')
   })
 })
 

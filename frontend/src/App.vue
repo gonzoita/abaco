@@ -336,7 +336,8 @@
 import { ref, onMounted, watch } from 'vue'
 import { getActiveProvider } from './utils/aiProvider.js'
 import { privacyMode, togglePrivacyMode } from './utils/money.js'
-import { offlineState, offlineFetch, startOfflineSync, flushQueue, cacheClear } from './utils/offline.js'
+import { offlineState, offlineFetch, startOfflineSync, flushQueue, syncNow, cacheClear } from './utils/offline.js'
+import { API_BASE } from './config.js'
 import { useRouter, useRoute } from 'vue-router'
 
 export default {
@@ -386,6 +387,12 @@ export default {
       const userData = JSON.parse(localStorage.getItem('user') || '{}')
       user.value = userData
       isAdmin.value = userData.role === 'admin'
+      // Al entrar (o cambiar de cuenta): enviar lo pendiente de esta cuenta y
+      // poner al día su base de datos local.
+      if (isAuthenticated.value) {
+        flushQueue().catch(() => {})
+        syncNow()
+      }
       
       if (userData.name) {
         const parts = userData.name.split(' ')
@@ -501,7 +508,7 @@ export default {
         })
       }
       window._fetchPatched = true
-      startOfflineSync(originalFetch)
+      startOfflineSync(originalFetch, API_BASE)
       window._rawFetch = originalFetch
     }
 
@@ -514,8 +521,6 @@ export default {
       clearTimeout(syncNoticeTimer)
       syncNoticeTimer = setTimeout(() => { syncNotice.value = '' }, 6000)
     })
-    // Al entrar con otra cuenta se revisa si esa cuenta tiene pendientes.
-    window.addEventListener('user-updated', () => flushQueue(window._rawFetch || window.fetch).catch(() => {}))
 
     const activeWorkspace = ref(localStorage.getItem('active_workspace') || 'personal')
     const businessName = ref('')

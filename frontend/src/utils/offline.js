@@ -1,20 +1,28 @@
 // Modo sin conexión.
 //
-// - Lecturas: cada GET exitoso a nuestro backend se guarda en IndexedDB. Si
-//   luego no hay red, se responde con la última copia guardada (marcada con
-//   la cabecera X-Offline-Cache) para que la app siga mostrando los datos.
-// - Escrituras: un movimiento nuevo (POST a transactions.php) que no logra
-//   salir queda en una cola local y se envía solo cuando vuelve la conexión.
-//   Cada envío lleva una referencia única (X-Client-Ref) y el servidor no lo
-//   registra dos veces aunque llegue repetido.
-// - Lo demás (editar, borrar, IA, administración) necesita internet y falla
-//   con un mensaje claro en vez de quedarse cargando.
+// - Base de datos local (localDb.js): copia de cuentas, categorías y
+//   movimientos de cada espacio, al día con sync.php. Sin red, esas
+//   pantallas se responden desde ella, con cualquier filtro.
+// - Copia de respuestas: el resto de lecturas (reportes, metas, logros...)
+//   se guarda tal cual llegó y se muestra si luego no hay red.
+// - Cola: crear, editar y borrar movimientos sin red queda guardado y se
+//   envía solo al volver la conexión. Lo pendiente se ve de inmediato en las
+//   listas y en los saldos (se "superpone" a la copia local, que sigue siendo
+//   un espejo exacto del servidor). Cada envío lleva una referencia única
+//   (X-Client-Ref) y el servidor no lo registra dos veces.
+// - Lo demás (IA, administración, cambios en otras secciones) necesita
+//   internet y falla con un mensaje claro en vez de quedarse cargando.
 import { reactive } from 'vue'
+import { normWs, txOpFromQueueItem, overlayTransactions, overlayBalances, queryTransactions } from './localData.js'
+import {
+  currentUserId, hasLocalCopy, localTransactions, localAccounts, localCategories,
+  syncWorkspace, clearLocalDb
+} from './localDb.js'
 
 export const offlineState = reactive({
   online: typeof navigator === 'undefined' ? true : navigator.onLine !== false,
   servingCache: false, // la pantalla muestra datos guardados, no recién traídos
-  pending: 0,          // movimientos esperando a enviarse
+  pending: 0,          // cambios esperando a enviarse
   syncing: false,
   lastSynced: 0,       // cuántos se enviaron en la última sincronización
   failed: []           // envíos que el servidor rechazó (no se reintentan)
@@ -22,7 +30,7 @@ export const offlineState = reactive({
 
 // ---------- Reglas (funciones puras, con pruebas) ----------
 
-const NEVER_CACHE = ['ai.php', 'auth.php', 'admin', 'deploy', 'backup', 'export', 'migrate', 'reset']
+const NEVER_CACHE = ['ai.php', 'auth.php', 'admin', 'deploy', 'backup', 'export', 'migrate', 'reset', 'sync.php']
 
 export function isOwnBackend(url) {
   return typeof url === 'string' && (url.includes('/api/') || url.includes('.php'))
@@ -33,23 +41,33 @@ function fileOf(url) {
   return path.substring(path.lastIndexOf('/') + 1)
 }
 
+function paramsOf(url) {
+  return new URLSearchParams(url.split('?')[1] || '')
+}
+
 export function isCacheableGet(url, method = 'GET') {
   if (String(method).toUpperCase() !== 'GET' || !isOwnBackend(url)) return false
   const file = fileOf(url).toLowerCase()
   return !NEVER_CACHE.some(word => file.includes(word))
 }
 
-// Solo la creación de movimientos se guarda en cola: es lo que se necesita
-// anotar en el momento (en el mercado, en el bus) y es seguro de repetir
-// gracias a la referencia única. Editar o borrar sin red podría chocar con
-// cambios hechos desde otro dispositivo.
+/**
+ * Qué escrituras se pueden guardar en cola sin conexión:
+ * - movimientos: crear (POST sin id), editar (PUT ?id=) y borrar (DELETE ?id=);
+ * - lista de compras: todo (cada ítem lleva su propio uuid, así que repetir
+ *   un envío no duplica nada).
+ * Las subidas de archivos (FormData) no: necesitan internet.
+ */
 export function isQueueableWrite(url, method, body) {
-  if (String(method).toUpperCase() !== 'POST' || !isOwnBackend(url)) return false
-  if (fileOf(url) !== 'transactions.php') return false
-  const query = url.split('?')[1] || ''
-  const params = new URLSearchParams(query)
-  if (params.has('id') || params.has('action')) return false
-  return typeof body === 'string'
+  const m = String(method).toUpperCase()
+  if (!isOwnBackend(url) || !['POST', 'PUT', 'DELETE'].includes(m)) return false
+  if (body !== undefined && body !== null && typeof body !== 'string') return false
+  const file = fileOf(url)
+  const p = paramsOf(url)
+  if (file === 'shopping.php') return true
+  if (file !== 'transactions.php' || p.has('action')) return false
+  if (m === 'POST') return !p.has('id') && typeof body === 'string'
+  return p.has('id') && Number(p.get('id')) !== 0
 }
 
 // La clave de la copia guardada es la ruta con su query (que incluye el
@@ -67,10 +85,6 @@ export function cacheKeyFor(url) {
   }
 }
 
-function currentUserId() {
-  try { return String(JSON.parse(localStorage.getItem('user') || '{}').id || '') } catch (e) { return '' }
-}
-
 export function newClientRef() {
   const rnd = (typeof crypto !== 'undefined' && crypto.randomUUID)
     ? crypto.randomUUID().replace(/-/g, '')
@@ -79,14 +93,15 @@ export function newClientRef() {
 }
 
 // Qué hacer con la respuesta del servidor a un envío de la cola.
-export function classifySyncResult(status) {
+export function classifySyncResult(status, method = 'POST') {
   if (status >= 200 && status < 300) return 'done'
+  if (status === 404 && String(method).toUpperCase() === 'DELETE') return 'done' // ya no existía
   if (status === 401) return 'stop'           // sesión vencida: esperar a que vuelva a entrar
   if (status >= 400 && status < 500) return 'reject' // datos inválidos: no tiene sentido reintentar
   return 'retry'                              // error del servidor: reintentar más tarde
 }
 
-// ---------- Almacenamiento (IndexedDB) ----------
+// ---------- Almacenamiento de copia y cola (IndexedDB) ----------
 
 const DB_NAME = 'abaco-offline'
 const DB_VERSION = 1
@@ -130,8 +145,9 @@ export function cacheGet(key) {
   return tx('cache', 'readonly', s => s.get(key)).catch(() => undefined)
 }
 
+/** Al cerrar sesión: la copia y la base local son de esta cuenta. */
 export function cacheClear() {
-  return tx('cache', 'readwrite', s => s.clear()).catch(() => {})
+  return Promise.all([tx('cache', 'readwrite', s => s.clear()).catch(() => {}), clearLocalDb()])
 }
 
 function queueAll() {
@@ -140,7 +156,7 @@ function queueAll() {
   ).catch(() => [])
 }
 
-function queueAdd(item) {
+function queuePut(item) {
   return tx('queue', 'readwrite', s => s.put(item))
 }
 
@@ -165,7 +181,15 @@ export async function pendingItems() {
   return myQueue()
 }
 
-// ---------- Integración con fetch ----------
+/** Operaciones de movimientos pendientes en un espacio. */
+async function pendingTxOps(ws) {
+  return (await myQueue())
+    .filter(i => normWs(i.ws) === normWs(ws))
+    .map(txOpFromQueueItem)
+    .filter(Boolean)
+}
+
+// ---------- Respuestas desde la base local ----------
 
 const json = (obj, status, extra = {}) => new Response(JSON.stringify(obj), {
   status,
@@ -177,6 +201,57 @@ function headersToObject(headers) {
   if (headers instanceof Headers) return Object.fromEntries(headers.entries())
   if (Array.isArray(headers)) return Object.fromEntries(headers)
   return { ...headers }
+}
+
+function wsOf(url, headers = {}) {
+  const fromUrl = paramsOf(url).get('workspace')
+  const h = Object.keys(headers).find(k => k.toLowerCase() === 'x-workspace')
+  return normWs(fromUrl || (h ? headers[h] : null) || localStorage.getItem('active_workspace'))
+}
+
+/**
+ * Responde desde la base local las lecturas que puede responder
+ * (listas de cuentas, categorías y movimientos). null si no puede.
+ */
+async function answerFromLocal(url) {
+  const file = fileOf(url)
+  const p = paramsOf(url)
+  if (!['accounts.php', 'categories.php', 'transactions.php'].includes(file) || p.has('id')) return null
+  const ws = wsOf(url)
+  if (!(await hasLocalCopy(ws))) return null
+  const [accounts, categories, ops] = await Promise.all([localAccounts(ws), localCategories(ws), pendingTxOps(ws)])
+  let body
+  if (file === 'accounts.php') body = overlayBalances(accounts, ops)
+  else if (file === 'categories.php') body = categories
+  else body = queryTransactions(overlayTransactions(await localTransactions(ws), ops, accounts, categories), p, accounts, categories)
+  return json(body, 200, { 'X-Offline-Local': '1' })
+}
+
+/** El movimiento tal como se ve ahora (con lo pendiente aplicado). */
+async function currentTxRow(ws, id) {
+  const [rows, accounts, categories, ops] = await Promise.all([localTransactions(ws), localAccounts(ws), localCategories(ws), pendingTxOps(ws)])
+  return overlayTransactions(rows, ops, accounts, categories).find(r => Number(r.id) === Number(id)) || null
+}
+
+const OFFLINE_SAVED = 'Sin conexión: quedó guardado en este dispositivo y se enviará solo cuando vuelva internet.'
+
+/**
+ * Cambios sobre un movimiento anotado sin conexión que aún no se ha enviado
+ * (id negativo): se ajusta o se quita de la cola, sin pasar por la red.
+ */
+async function editPendingCreate(url, method, body) {
+  const id = Number(paramsOf(url).get('id'))
+  const item = (await myQueue()).find(i => i.localId === id)
+  if (!item) return json({ error: 'Ese movimiento ya no está pendiente.' }, 404)
+  if (method === 'DELETE') {
+    await queueRemove(item.ref)
+    await refreshPending()
+    return json({ message: 'Se quitó el movimiento pendiente.', offline: true }, 200)
+  }
+  let data = {}
+  try { data = { ...JSON.parse(item.body || '{}'), ...JSON.parse(body || '{}') } } catch (e) {}
+  await queuePut({ ...item, body: JSON.stringify(data) })
+  return json({ message: OFFLINE_SAVED, offline: true, queued: true }, 200)
 }
 
 function setOnline(value) {
@@ -192,32 +267,36 @@ export async function offlineFetch(rawFetch, url, options = {}) {
   const method = (options.method || 'GET').toUpperCase()
 
   if (isQueueableWrite(url, method, options.body)) {
-    const headers = headersToObject(options.headers)
-    const hasRef = Object.keys(headers).some(k => k.toLowerCase() === 'x-client-ref')
-    const ref = hasRef ? headers[Object.keys(headers).find(k => k.toLowerCase() === 'x-client-ref')] : newClientRef()
-    if (!hasRef) headers['X-Client-Ref'] = ref
-    const opts = { ...options, headers }
-    try {
-      const res = await rawFetch(url, opts)
-      setOnline(true)
-      return res
-    } catch (err) {
-      // No salió (o no se supo si llegó): se guarda y se envía después con la
-      // misma referencia, así el servidor no lo duplica.
-      const { Authorization, authorization, ...rest } = headers
-      try {
-        await queueAdd({ ref, userId: currentUserId(), url, method, headers: rest, body: options.body, createdAt: Date.now() })
-      } catch (e) {
-        throw err
-      }
-      setOnline(false)
-      await refreshPending()
-      return json({
-        message: 'Sin conexión: quedó guardado en este dispositivo y se enviará solo cuando vuelva internet.',
-        offline: true,
-        queued: true
-      }, 202, { 'X-Offline-Queued': '1' })
+    const isTx = fileOf(url) === 'transactions.php'
+    if (isTx && method !== 'POST' && Number(paramsOf(url).get('id')) < 0) {
+      return editPendingCreate(url, method, options.body)
     }
+    const headers = headersToObject(options.headers)
+    const refKey = Object.keys(headers).find(k => k.toLowerCase() === 'x-client-ref')
+    const ref = refKey ? headers[refKey] : newClientRef()
+    if (!refKey) headers['X-Client-Ref'] = ref
+    // Si ya hay cambios esperando, este va detrás de ellos (no se adelanta).
+    const queuedBefore = offlineState.pending > 0
+    if (!queuedBefore) {
+      try {
+        const res = await rawFetch(url, { ...options, headers })
+        setOnline(true)
+        return res
+      } catch (err) {
+        // No salió, o no se supo si llegó: va a la cola con la misma
+        // referencia, así el servidor no lo registra dos veces.
+      }
+    }
+    const ws = wsOf(url, headers)
+    const { Authorization, authorization, ...rest } = headers
+    const item = { ref, userId: currentUserId(), ws, url, method, headers: rest, body: options.body, createdAt: Date.now() }
+    if (isTx && method === 'POST') item.localId = -Date.now()
+    if (isTx && method !== 'POST') item.prev = await currentTxRow(ws, paramsOf(url).get('id'))
+    await queuePut(item)
+    if (!queuedBefore) setOnline(false)
+    await refreshPending()
+    if (queuedBefore) flushSoon()
+    return json({ message: OFFLINE_SAVED, offline: true, queued: true }, 202, { 'X-Offline-Queued': '1' })
   }
 
   if (isCacheableGet(url, method)) {
@@ -230,10 +309,12 @@ export async function offlineFetch(rawFetch, url, options = {}) {
       }
       return res
     } catch (err) {
-      const hit = await cacheGet(key)
       setOnline(false)
-      if (!hit) throw err
       offlineState.servingCache = true
+      const local = await answerFromLocal(url).catch(() => null)
+      if (local) return local
+      const hit = await cacheGet(key)
+      if (!hit) { offlineState.servingCache = false; throw err }
       return new Response(hit.body, {
         status: 200,
         headers: { 'Content-Type': 'application/json', 'X-Offline-Cache': String(hit.savedAt) }
@@ -252,13 +333,28 @@ export async function offlineFetch(rawFetch, url, options = {}) {
   }
 }
 
+// ---------- Envío de la cola y sincronización ----------
+
+let rawFetchRef = null
+let apiBaseRef = ''
+
+function describe(item) {
+  try {
+    const b = JSON.parse(item.body || '{}')
+    if (b.description || b.amount) return `${b.description || b.type || 'Movimiento'} (${b.amount})`
+    if (b.name) return b.name
+  } catch (e) {}
+  return item.method === 'DELETE' ? 'Un borrado' : 'Un cambio'
+}
+
 /**
  * Envía la cola en orden. Se detiene al primer fallo de red para no
- * desordenar los movimientos. Devuelve cuántos se enviaron.
+ * desordenar los cambios. Devuelve cuántos se enviaron.
  */
 let flushing = null
-export function flushQueue(rawFetch) {
+export function flushQueue(rawFetch = rawFetchRef) {
   if (flushing) return flushing
+  if (!rawFetch) return Promise.resolve(0)
   flushing = (async () => {
     const items = await myQueue()
     if (!items.length) { offlineState.pending = 0; return 0 }
@@ -279,16 +375,14 @@ export function flushQueue(rawFetch) {
         break
       }
       setOnline(true)
-      const verdict = classifySyncResult(res.status)
+      const verdict = classifySyncResult(res.status, item.method)
       if (verdict === 'done') {
         await queueRemove(item.ref)
         sent++
       } else if (verdict === 'reject') {
         let reason = 'El servidor no lo aceptó.'
         try { reason = (await res.json()).error || reason } catch (e) {}
-        let desc = ''
-        try { const b = JSON.parse(item.body); desc = `${b.description || b.type || 'Movimiento'} (${b.amount})` } catch (e) {}
-        offlineState.failed.push({ desc, reason })
+        offlineState.failed.push({ desc: describe(item), reason })
         await queueRemove(item.ref)
       } else {
         break
@@ -298,6 +392,8 @@ export function flushQueue(rawFetch) {
     offlineState.syncing = false
     if (sent > 0) {
       offlineState.lastSynced = sent
+      // Primero se pone al día la copia local; luego las vistas recargan.
+      await syncNow()
       window.dispatchEvent(new CustomEvent('abaco-synced', { detail: { sent } }))
     }
     return sent
@@ -305,14 +401,33 @@ export function flushQueue(rawFetch) {
   return flushing
 }
 
+let flushTimer = null
+function flushSoon() {
+  clearTimeout(flushTimer)
+  flushTimer = setTimeout(() => { flushQueue().catch(() => {}) }, 500)
+}
+
+/** Pone al día la base local del espacio activo. */
+export function syncNow(ws = localStorage.getItem('active_workspace')) {
+  if (!rawFetchRef || !offlineState.online) return Promise.resolve(false)
+  return syncWorkspace(rawFetchRef, apiBaseRef, ws)
+}
+
 /**
- * Engancha los eventos del navegador: al volver la red se envía la cola, y
- * mientras haya pendientes se reintenta cada 30 s.
+ * Engancha los eventos del navegador: al volver la red se envía la cola y se
+ * sincroniza; mientras haya pendientes se reintenta cada 30 s, y la base
+ * local se refresca cada 5 minutos y al cambiar de espacio.
  */
-export function startOfflineSync(rawFetch) {
+export function startOfflineSync(rawFetch, apiBase) {
+  rawFetchRef = rawFetch
+  apiBaseRef = apiBase
   const tryFlush = () => { flushQueue(rawFetch).catch(() => {}) }
-  window.addEventListener('online', () => { setOnline(true); tryFlush() })
+  window.addEventListener('online', () => { setOnline(true); tryFlush(); syncNow() })
   window.addEventListener('offline', () => setOnline(false))
+  window.addEventListener('workspace-changed', () => syncNow())
+  window.addEventListener('user-updated', () => { tryFlush(); syncNow() })
   setInterval(() => { if (offlineState.pending > 0) tryFlush() }, 30000)
+  setInterval(() => { if (document.visibilityState === 'visible') syncNow() }, 5 * 60 * 1000)
   refreshPending().then(items => { if (items.length) tryFlush() })
+  syncNow()
 }

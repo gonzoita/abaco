@@ -23,3 +23,4 @@ require_once __DIR__ . '/../backend/lib/recurrences_logic.php';
 require_once __DIR__ . '/../backend/lib/achievements.php';
 require_once __DIR__ . '/../backend/lib/vacas.php';
 require_once __DIR__ . '/../backend/lib/client_refs.php';
+require_once __DIR__ . '/../backend/lib/local_sync.php';
