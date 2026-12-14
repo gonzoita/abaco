@@ -101,6 +101,12 @@
         <span>Logros</span>
       </router-link>
 
+      <!-- Lista de compras (Solo Desktop) -->
+      <router-link to="/shopping" class="nav-item">
+        <i class="fa-solid fa-basket-shopping nav-icon"></i>
+        <span>Compras</span>
+      </router-link>
+
       <!-- Vacas entre amigos (Solo Desktop) -->
       <router-link to="/vacas" class="nav-item">
         <i class="fa-solid fa-people-group nav-icon"></i>
@@ -234,6 +240,14 @@
             <i class="fa-solid fa-chevron-right arrow-icon"></i>
           </router-link>
 
+          <router-link to="/shopping" class="settings-menu-item" @click="showMobileSettings = false">
+            <span class="item-icon" style="background:#10b981;">
+              <i class="fa-solid fa-basket-shopping"></i>
+            </span>
+            <span>Lista de compras</span>
+            <i class="fa-solid fa-chevron-right arrow-icon"></i>
+          </router-link>
+
           <router-link to="/vacas" class="settings-menu-item" @click="showMobileSettings = false">
             <span class="item-icon" style="background:#ec4899;">
               <i class="fa-solid fa-people-group"></i>
@@ -310,10 +324,10 @@
         <i class="fa-solid" :class="offline.online ? 'fa-rotate fa-spin' : 'fa-wifi'"></i>
         <span v-if="!offline.online">
           Sin conexión{{ offline.servingCache ? ' · ves tus últimos datos guardados' : '' }}.
-          <template v-if="offline.pending"> {{ offline.pending }} {{ offline.pending === 1 ? 'movimiento espera' : 'movimientos esperan' }} para enviarse.</template>
-          <template v-else> Puedes seguir anotando gastos e ingresos.</template>
+          <template v-if="offline.pending"> {{ offline.pending }} {{ offline.pending === 1 ? 'cambio espera' : 'cambios esperan' }} para enviarse.</template>
+          <template v-else> Puedes seguir anotando gastos y usando tu lista de compras.</template>
         </span>
-        <span v-else>Enviando {{ offline.pending }} {{ offline.pending === 1 ? 'movimiento guardado' : 'movimientos guardados' }} sin conexión...</span>
+        <span v-else>Enviando {{ offline.pending }} {{ offline.pending === 1 ? 'cambio guardado' : 'cambios guardados' }} sin conexión...</span>
       </div>
       <div v-if="isAuthenticated && syncNotice" class="offline-banner done" role="status" @click="syncNotice = ''">
         <i class="fa-solid fa-circle-check"></i><span>{{ syncNotice }}</span>
@@ -517,7 +531,7 @@ export default {
     let syncNoticeTimer = null
     window.addEventListener('abaco-synced', (e) => {
       const n = e.detail?.sent || 0
-      syncNotice.value = n === 1 ? 'Se envió el movimiento que guardaste sin conexión.' : `Se enviaron ${n} movimientos que guardaste sin conexión.`
+      syncNotice.value = n === 1 ? 'Se envió el cambio que guardaste sin conexión.' : `Se enviaron ${n} cambios que guardaste sin conexión.`
       clearTimeout(syncNoticeTimer)
       syncNoticeTimer = setTimeout(() => { syncNotice.value = '' }, 6000)
     })

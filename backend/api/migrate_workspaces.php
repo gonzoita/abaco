@@ -426,6 +426,55 @@ try {
         mark_migration_done($db, 'transactions_updated_at_v1');
     }
 
+    // Lista de compras y comparador de precios (lib/shopping.php). Listas e
+    // ítems llevan un uuid generado en el teléfono para funcionar sin red.
+    if (!migration_done($db, 'shopping_v1')) {
+        $db->exec("CREATE TABLE IF NOT EXISTS shopping_lists (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            uuid VARCHAR(64) NOT NULL,
+            user_id INT NOT NULL,
+            workspace VARCHAR(20) NOT NULL DEFAULT 'personal',
+            name VARCHAR(60) NOT NULL,
+            created_at DATETIME NOT NULL,
+            updated_at DATETIME NOT NULL,
+            UNIQUE KEY uq_shop_list (user_id, workspace, uuid)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $db->exec("CREATE TABLE IF NOT EXISTS shopping_items (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            uuid VARCHAR(64) NOT NULL,
+            list_uuid VARCHAR(64) NOT NULL,
+            user_id INT NOT NULL,
+            workspace VARCHAR(20) NOT NULL DEFAULT 'personal',
+            name VARCHAR(80) NOT NULL,
+            product_key VARCHAR(80) NOT NULL,
+            quantity DECIMAL(10,2) NOT NULL DEFAULT 1,
+            unit VARCHAR(12) NULL,
+            price DECIMAL(15,2) NULL,
+            store VARCHAR(60) NULL,
+            checked TINYINT(1) NOT NULL DEFAULT 0,
+            position INT NOT NULL DEFAULT 0,
+            created_at DATETIME NOT NULL,
+            updated_at DATETIME NOT NULL,
+            UNIQUE KEY uq_shop_item (user_id, workspace, uuid),
+            KEY idx_shop_item_list (user_id, workspace, list_uuid)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $db->exec("CREATE TABLE IF NOT EXISTS price_history (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id INT NOT NULL,
+            workspace VARCHAR(20) NOT NULL DEFAULT 'personal',
+            product_key VARCHAR(80) NOT NULL,
+            product_name VARCHAR(80) NOT NULL,
+            price DECIMAL(15,2) NOT NULL,
+            quantity DECIMAL(10,2) NOT NULL DEFAULT 1,
+            unit VARCHAR(12) NULL,
+            store VARCHAR(60) NULL,
+            date DATE NOT NULL,
+            created_at DATETIME NOT NULL,
+            KEY idx_price_product (user_id, workspace, product_key, date)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        mark_migration_done($db, 'shopping_v1');
+    }
+
     echo json_encode([
         "success" => true,
         "message" => "Migración de espacios de trabajo (workspaces) completada con éxito.",

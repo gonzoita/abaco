@@ -181,6 +181,11 @@ export async function pendingItems() {
   return myQueue()
 }
 
+/** ¿Hay cambios sin enviar a este recurso (p. ej. 'shopping.php') en el espacio? */
+export async function hasPendingFor(file, ws) {
+  return (await myQueue()).some(i => fileOf(i.url) === file && normWs(i.ws) === normWs(ws))
+}
+
 /** Operaciones de movimientos pendientes en un espacio. */
 async function pendingTxOps(ws) {
   return (await myQueue())

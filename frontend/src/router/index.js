@@ -55,6 +55,12 @@ const routes = [
     meta: { requiresAuth: true }
   },
   {
+    path: '/shopping',
+    name: 'shopping',
+    component: () => import('../views/ShoppingView.vue'),
+    meta: { requiresAuth: true }
+  },
+  {
     path: '/vacas',
     name: 'vacas',
     component: () => import('../views/VacasView.vue'),
